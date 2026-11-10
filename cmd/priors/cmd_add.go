@@ -11,6 +11,8 @@ import (
 	"github.com/noamsto/hookyard/cmd/priors/internal/fact"
 	"github.com/noamsto/hookyard/cmd/priors/internal/gate"
 	"github.com/noamsto/hookyard/cmd/priors/internal/review"
+	"github.com/noamsto/hookyard/cmd/priors/internal/route"
+	"github.com/noamsto/hookyard/cmd/priors/internal/storesvc"
 	"github.com/noamsto/hookyard/cmd/priors/internal/write"
 )
 
@@ -102,6 +104,12 @@ func cmdAdd(args []string, s streams) int {
 		return 1
 	}
 
+	deps := write.Deps{Rules: rules, Scanner: scanner, Now: time.Now}
+	if cfg.Boundary != nil {
+		deps.Publish = func(ctx context.Context, id route.StoreID, raw []byte) (string, []string, string, error) {
+			return storesvc.PublishVia(ctx, storeIDFor(cfg, id), raw)
+		}
+	}
 	res, err := write.Add(ctx, cfg, write.Request{
 		Fact:             f,
 		Session:          sess,
@@ -110,7 +118,7 @@ func cmdAdd(args []string, s streams) int {
 		Host:             id.host,
 		External:         *external,
 		IdentityConflict: id.conflict,
-	}, write.Deps{Rules: rules, Scanner: scanner, Now: time.Now})
+	}, deps)
 	if err != nil {
 		s.errln("refused:", err)
 		return 1
@@ -122,7 +130,9 @@ func cmdAdd(args []string, s streams) int {
 		s.errln("warning:", res.Warning)
 	}
 	s.outln(addLine(res))
-	if res.Outcome != "quarantined" {
+	if res.Outcome == "flagged" && cfg.Boundary != nil {
+		s.errln("warning: review: the store account owns the checkout and its service has no review op yet, so the flagged fact is not proposed")
+	} else if res.Outcome != "quarantined" {
 		lines, warnings := review.Sync(ctx, cfg, res.Store, rules, scanner)
 		for _, l := range lines {
 			s.outln(l)

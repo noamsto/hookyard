@@ -31,6 +31,8 @@ type Config struct {
 	WorkStore      string `toml:"-"`
 	PersonalRemote string `toml:"-"`
 	WorkRemote     string `toml:"-"`
+	// Boundary is the trust file's optional [boundary] table; nil when absent.
+	Boundary *Boundary `toml:"-"`
 
 	StateDir    string `toml:"state_dir"`
 	EventRecord string `toml:"event_record"`
@@ -122,9 +124,19 @@ func loadTrustFile(trustPath string, fsys StatFS) (trust, error) {
 	return t, nil
 }
 
+// Boundary turns the store boundary on: UID is the store account's uid, and
+// Push says the store service pushes after each commit.
+type Boundary struct {
+	UID  uint32
+	Push bool
+}
+
 // applyTrust fills every field the trust file decides. workNames is the trust
 // floor; loadWith unions the user's additions on top.
 func (c *Config) applyTrust(t trust, fsys StatFS) {
+	if b := t.Boundary; b != nil {
+		c.Boundary = &Boundary{UID: uint32(*b.StoreUID), Push: b.Push} //nolint:gosec // readTrust bounded it to 1..maxStoreUID
+	}
 	c.Profile, c.WorkOrgs, c.PersonalOrgs = t.Profile, t.WorkOrgs, t.PersonalOrgs
 	c.workNames = t.WorkNames
 	c.fsys = fsys
@@ -153,7 +165,7 @@ func loadWith(path, trustPath string, fsys StatFS, pathsOnly bool) (Config, erro
 	if md.IsDefined("scanner") {
 		return Config{}, fmt.Errorf("%s: scanner is no longer a config key: the secret scanner is pinned at build time", path)
 	}
-	for _, k := range []string{"profile", "work_orgs", "personal_orgs", "trust_root", "stores", "attest_keys", "personal_store", "work_store"} {
+	for _, k := range []string{"profile", "work_orgs", "personal_orgs", "trust_root", "stores", "attest_keys", "boundary", "personal_store", "work_store"} {
 		if md.IsDefined(k) {
 			return Config{}, fmt.Errorf("%s: %s is read from the trust file %s, not the user config", path, k, trustPath)
 		}

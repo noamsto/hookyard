@@ -931,6 +931,122 @@ func TestPush(t *testing.T) {
 	committest.AssertHeadIndexInTree(t, fx.cfg.PersonalStore)
 }
 
+func TestBoundaryWithoutPublishRefuses(t *testing.T) {
+	fx := setup(t, "work")
+	fx.cfg.Boundary = &config.Boundary{UID: 961}
+	_, err := Add(context.Background(), fx.cfg, request("served-fact", personalRepo), fx.deps)
+	if !errors.Is(err, ErrRefusal) || !strings.Contains(err.Error(), "publishing goes through the store service") {
+		t.Fatalf("err = %v, want a refusal naming the store service", err)
+	}
+	assertNothingWritten(t, fx)
+}
+
+type publishCall struct {
+	id  route.StoreID
+	raw []byte
+}
+
+// stubPublish records each call and answers as a store service would.
+func stubPublish(calls *[]publishCall, err error) func(context.Context, route.StoreID, []byte) (string, []string, string, error) {
+	return func(_ context.Context, id route.StoreID, raw []byte) (string, []string, string, error) {
+		*calls = append(*calls, publishCall{id, raw})
+		if err != nil {
+			return "", nil, "", err
+		}
+		return "/var/lib/priors-store/personal/hookyard/served-fact.md", []string{"skipped x.md"}, "push failed", nil
+	}
+}
+
+func TestBoundaryPublishDelegates(t *testing.T) {
+	fx := setup(t, "work")
+	fx.cfg.Boundary = &config.Boundary{UID: 961}
+	var calls []publishCall
+	fx.deps.Publish = stubPublish(&calls, nil)
+	req := request("served-fact", personalRepo)
+	req.Fact.Metadata.Flags = []string{"stale"}
+	req.Fact.Metadata.Confidence = "reviewed"
+
+	res, err := Add(context.Background(), fx.cfg, req, fx.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != "published" || res.Store != route.StorePersonal ||
+		res.Path != "/var/lib/priors-store/personal/hookyard/served-fact.md" ||
+		!slices.Equal(res.Reports, []string{"skipped x.md"}) || res.Warning != "push failed" {
+		t.Fatalf("result = %+v, want the service's answer", res)
+	}
+	if len(calls) != 1 || calls[0].id != route.StorePersonal {
+		t.Fatalf("publish calls = %+v, want one for the personal store", calls)
+	}
+	f, err := fact.Parse(calls[0].raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := f.Metadata
+	if f.Name != "served-fact" || m.Confidence != "proposed" || m.NodeType != "memory" || len(m.Flags) != 0 || m.Modified != "2026-09-30T12:34:56.789Z" {
+		t.Errorf("sent fact = %+v", f)
+	}
+	if p := m.Provenance; p == nil || p.Engine != "claude" || p.Session != "s1" || p.Host != "laptop" {
+		t.Errorf("sent provenance = %+v", p)
+	}
+	assertNothingWritten(t, fx)
+	if h := head(t, fx.cfg.PersonalStore); h != "" {
+		t.Errorf("HEAD = %s, want the client to commit nothing", h)
+	}
+}
+
+func TestBoundaryPublishErrorPassesThrough(t *testing.T) {
+	fx := setup(t, "work")
+	fx.cfg.Boundary = &config.Boundary{UID: 961}
+	var calls []publishCall
+	want := errors.New("store service /run/priors-store/personal.sock: connection refused")
+	fx.deps.Publish = stubPublish(&calls, want)
+	_, err := Add(context.Background(), fx.cfg, request("served-fact", personalRepo), fx.deps)
+	if !errors.Is(err, want) {
+		t.Fatalf("err = %v, want the service's error", err)
+	}
+	assertNothingWritten(t, fx)
+}
+
+// TestBoundaryKeepsLocalOutcomes: under the boundary, the outcomes that do
+// not touch the checkout stay local and never reach the service.
+func TestBoundaryKeepsLocalOutcomes(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile string
+		edit    func(r *Request)
+		outcome string
+		written bool
+	}{
+		{"flagged", "work", func(r *Request) { r.External = true }, "flagged", true},
+		{"quarantined", "personal", func(r *Request) { r.Session = workRepo }, "quarantined", true},
+		{"dry run", "work", func(r *Request) { r.DryRun = true }, "published", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fx := setup(t, tt.profile)
+			fx.cfg.Boundary = &config.Boundary{UID: 961}
+			var calls []publishCall
+			fx.deps.Publish = stubPublish(&calls, nil)
+			req := request("local-fact", personalRepo)
+			tt.edit(&req)
+			res, err := Add(context.Background(), fx.cfg, req, fx.deps)
+			if err != nil || res.Outcome != tt.outcome {
+				t.Fatalf("result = %+v, %v; want %s", res, err, tt.outcome)
+			}
+			if len(calls) != 0 {
+				t.Errorf("publish called %d times, want never", len(calls))
+			}
+			if exists(res.Path) != tt.written {
+				t.Errorf("%s exists = %v, want %v", res.Path, !tt.written, tt.written)
+			}
+			if got := files(t, fx.cfg.PersonalStore); len(got) != 0 {
+				t.Errorf("checkout holds %v, want nothing", got)
+			}
+		})
+	}
+}
+
 func TestConcurrentAdds(t *testing.T) {
 	fx := setup(t, "work")
 	const n = 8

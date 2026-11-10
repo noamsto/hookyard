@@ -166,6 +166,8 @@ type sandbox struct {
 	// personalRemote and workRemote are the remotes the trust file pins for
 	// each store; empty pins none.
 	personalRemote, workRemote string
+	// env are extra variables every child gets.
+	env []string
 }
 
 func newSandbox(t *testing.T, profile string) *sandbox {
@@ -271,7 +273,7 @@ func (sb *sandbox) writeConfig(extra ...string) {
 }
 
 func (sb *sandbox) childEnv() []string {
-	return []string{
+	return append([]string{
 		"HOME=" + sb.dir,
 		"XDG_STATE_HOME=" + filepath.Join(sb.dir, "xdg-state"),
 		"XDG_CONFIG_HOME=" + filepath.Join(sb.dir, "xdg-config"),
@@ -281,7 +283,7 @@ func (sb *sandbox) childEnv() []string {
 		"PATH=" + sb.path,
 		"PRIORS_CONFIG=" + sb.configPath,
 		"PRIORS_TEST_TRUST=" + sb.trustPath,
-	}
+	}, sb.env...)
 }
 
 func (sb *sandbox) git(dir string, args ...string) {

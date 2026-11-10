@@ -30,6 +30,9 @@ func cmdImport(args []string, s streams) int {
 		s.errln("config:", err)
 		return 2
 	}
+	if refuseUnderBoundary(cfg, "priors import", s) {
+		return 1
+	}
 	id, err := resolveIdentity("", *engine, *session)
 	if err != nil {
 		s.errln(err)
