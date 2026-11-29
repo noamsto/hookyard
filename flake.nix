@@ -233,6 +233,8 @@
               pkgs.gotools
               pkgs.golangci-lint
               pkgs.nilaway
+              pkgs.goreleaser
+              pkgs.actionlint
               pkgs.d2
               # For running the bridge's `node --check` by hand, and for the
               # bridge runtime tests, which skip when node is absent.
