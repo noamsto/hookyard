@@ -256,5 +256,7 @@ captured, and only the pi payload has a fixture.
   consumer wiring, manifest reference.
 - [Design doc](docs/design/hookyard.md): the design and the verification
   behind it.
+- [Agent-state map](docs/agent-state-map.md): how hookyard's events and the
+  houston, tmux-og and dispatcher states map onto each other.
 - [Captured hook payloads](docs/design/fixtures/hook-payloads/) for all four
   engines.
