@@ -85,6 +85,29 @@ hookyard emit     --engine claude-code --router-path <path> --state-dir <path> [
 hookyard doctor
 ```
 
+## Without Nix
+
+Prebuilt binaries for Linux and macOS (amd64, arm64) are attached to each
+[GitHub release](https://github.com/noamsto/hookyard/releases). Download the
+archive, verify it against the release's `checksums.txt`, then extract:
+
+```bash
+os=$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$(uname -m)
+case $arch in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; esac
+base=https://github.com/noamsto/hookyard/releases/latest/download
+f=hookyard_${os}_${arch}.tar.gz
+curl -fsSLO "$base/$f" && curl -fsSLO "$base/checksums.txt"
+grep " $f\$" checksums.txt | sha256sum -c -   # macOS: shasum -a 256 -c -
+mkdir -p ~/.local/bin   # ensure this is on your PATH
+tar -xzf "$f" -C ~/.local/bin hookyard
+```
+
+Or `go install github.com/noamsto/hookyard/cmd/hookyard@latest`.
+
+The archive also holds `priors`, but it pins its helper tools (git, ssh,
+ripgrep, betterleaks) at build time and refuses to run without them, so the
+Nix build is the supported way to use it.
+
 ## With Nix
 
 Take hookyard as a flake input and contribute manifests to its home-manager
