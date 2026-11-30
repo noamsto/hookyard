@@ -39,6 +39,31 @@ func engineNames() []string {
 	return names
 }
 
+// processNames is what a process table or a tmux pane shows for each engine's
+// CLI, CLI name first. pi runs under node, so node is listed for it too.
+var processNames = map[Engine][]string{
+	ClaudeCode: {"claude"},
+	Codex:      {"codex"},
+	Cursor:     {"cursor-agent"},
+	Pi:         {"pi", "node"},
+}
+
+// ProcessNames returns the process names engine e runs under, CLI name first.
+func ProcessNames(e Engine) []string {
+	return slices.Clone(processNames[e])
+}
+
+// EngineForProcess reports the engine whose CLI runs under the process name.
+// node resolves to pi, so callers must exclude non-agent node processes first.
+func EngineForProcess(name string) (Engine, bool) {
+	for _, e := range Engines {
+		if slices.Contains(processNames[e], name) {
+			return e, true
+		}
+	}
+	return "", false
+}
+
 // The six canonical events, one per concept that all four engines share.
 const (
 	SessionStart = "session_start"
