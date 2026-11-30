@@ -30,3 +30,12 @@ func Engines() []Engine { return append([]Engine(nil), vocab.Engines...) }
 
 // CanonicalEvents lists every canonical event in a stable order.
 func CanonicalEvents() []string { return append([]string(nil), vocab.CanonicalEvents...) }
+
+// ProcessNames lists the process names engine e runs under, CLI name first.
+// Consumers matching a process table or a tmux pane use these instead of
+// keeping their own copies.
+func ProcessNames(e Engine) []string { return vocab.ProcessNames(e) }
+
+// EngineForProcess reports the engine whose CLI runs under the process name.
+// "node" resolves to Pi, so exclude non-agent node processes before asking.
+func EngineForProcess(name string) (Engine, bool) { return vocab.EngineForProcess(name) }

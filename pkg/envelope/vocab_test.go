@@ -20,4 +20,15 @@ func TestReexportedVocabMatchesInternal(t *testing.T) {
 	if SessionStart != vocab.SessionStart || TurnEnd != vocab.TurnEnd || PreTool != vocab.PreTool {
 		t.Error("canonical event constants drifted from internal/vocab")
 	}
+	for _, e := range vocab.Engines {
+		if !slices.Equal(ProcessNames(e), vocab.ProcessNames(e)) {
+			t.Errorf("ProcessNames(%s) = %v, want %v", e, ProcessNames(e), vocab.ProcessNames(e))
+		}
+	}
+	if got, ok := EngineForProcess("claude"); !ok || got != ClaudeCode {
+		t.Errorf(`EngineForProcess("claude") = (%q, %v), want (%q, true)`, got, ok, ClaudeCode)
+	}
+	if got := ProcessNames(Cursor); !slices.Equal(got, []string{"cursor-agent"}) {
+		t.Errorf("ProcessNames(Cursor) = %v, want [cursor-agent]", got)
+	}
 }
