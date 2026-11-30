@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/noamsto/hookyard/compare/v1.0.0...v1.1.0) (2026-11-30)
+
+
+### Features
+
+* **envelope:** export engine process names ([#316](https://github.com/noamsto/hookyard/issues/316)) ([56bf915](https://github.com/noamsto/hookyard/commit/56bf915508f2ce796aaf5c9e3121d9db3126f93a))
+
 ## 1.0.0 (2026-11-29)
 
 
