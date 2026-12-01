@@ -673,7 +673,9 @@ order:
    primary built at run time runs from a start path the guard cannot
    resolve (`d=~/no; find $d\tes -delete`, `find "$d" -exec grep x {}
    +`): it may start in a store, so it is denied wherever it lands,
-   read-only `-exec` commands included.
+   read-only `-exec` commands included. Start paths read with
+   `-files0-from`, or a second unresolved start that may be a primary
+   (`find "$a" "$b" -name x`), count as starts the guard cannot resolve.
 
 Everything else is allowed. That includes opaque code, a dir change the
 guard cannot tell, a run-time name or a prefix that is only an ancestor of a

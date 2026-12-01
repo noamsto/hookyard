@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -722,14 +723,28 @@ loop:
 
 // findWhy names why a find call may write or run something: an action or
 // other primary not on the closed list, or a word that does not render where
-// it may be one; "" when it only reads. unbounded also reports when the write
-// may start from a path the reader cannot resolve.
+// it may be one; "" when it only reads. unbounded also reports when such a
+// write may start from a path the reader cannot resolve: an unresolved start,
+// or start paths read with -files0-from.
 func findWhy(args []arg) (why string, unbounded bool) {
 	const runtimeWhy = "runs find with an expression built at run time"
+	ambiguous, startUnknown, files0 := false, false, false
+	if slices.ContainsFunc(args, func(a arg) bool { return a.ok && a.text == "-files0-from" }) {
+		files0, startUnknown = true, true
+	}
 	i := 0
 leading:
-	for i < len(args) && args[i].ok {
-		switch w := args[i].text; {
+	for i < len(args) {
+		a := args[i]
+		if !a.ok {
+			if !strings.HasPrefix(a.text, "-") {
+				break
+			}
+			ambiguous = true
+			i++
+			continue
+		}
+		switch w := a.text; {
 		case w == "-H", w == "-L", w == "-P":
 			i++
 		case w == "--":
@@ -743,41 +758,60 @@ leading:
 			break leading
 		}
 	}
-	runtime := false
+	operators := []string{"(", "!", ")", ","}
+	var literal, runtime string
+	var unresolved *syntax.Word // the first unresolved start
 	for ; i < len(args); i++ {
 		a := args[i]
-		if !a.ok {
-			unbounded = true
-			if a.text == "" || strings.ContainsAny(a.text[:1], "-(!),") {
-				runtime = true
+		if a.ok {
+			if strings.HasPrefix(a.text, "-") || slices.Contains(operators, a.text) {
+				break
 			}
 			continue
 		}
-		if strings.HasPrefix(a.text, "-") || slices.Contains([]string{"(", "!", ")", ","}, a.text) {
+		if strings.HasPrefix(a.text, "-") {
 			break
 		}
+		if a.text == "" || slices.Contains(operators, a.text) {
+			ambiguous = true
+			// A second word may be a primary, unless it is another
+			// alternative of the same brace word.
+			if unresolved != nil && unresolved != a.word {
+				runtime = runtimeWhy
+			}
+		}
+		startUnknown = true
+		if unresolved == nil {
+			unresolved = a.word
+		}
 	}
+expression:
 	for i < len(args) {
 		a := args[i]
 		if !a.ok {
-			if !unbounded {
-				return runtimeWhy, false
-			}
-			return runtimeWhy + " from a start path the guard cannot resolve", true
+			runtime = runtimeWhy
+			i++
+			continue
 		}
 		switch w := a.text; {
-		case slices.Contains(findValue, w), newerXY(w):
+		case w == "-files0-from", slices.Contains(findValue, w), newerXY(w):
 			i += 2
 		case slices.Contains(findFlag, w):
 			i++
 		default:
-			if unbounded {
-				return "runs find with " + w + " from a start path the guard cannot resolve", true
-			}
-			return "runs find with " + w, false
+			literal = "runs find with " + w
+			break expression
 		}
 	}
-	if runtime {
+	why = cmp.Or(literal, runtime)
+	switch {
+	case why != "" && startUnknown:
+		return why + " from a start path the guard cannot resolve", true
+	case why != "":
+		return why, false
+	case files0:
+		return "runs find with -files0-from", false
+	case ambiguous:
 		return runtimeWhy, false
 	}
 	return "", false
