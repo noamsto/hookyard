@@ -156,6 +156,15 @@ func (sb sandbox) run(t *testing.T, c call) string {
 func TestShellDenies(t *testing.T) {
 	sb := newSandbox(t)
 	for _, c := range []call{
+		{name: "find delete from a start with a backslash tail", want: "start path the guard cannot resolve", input: bash(`d=~/no; find $d\tes -delete`)},
+		{name: "find exec from a start with a backslash tail", want: "start path the guard cannot resolve", input: bash(`d=~/no; find $d\tes -exec rm {} +`)},
+		{name: "find fprint from a start with a backslash tail", want: "start path the guard cannot resolve", input: bash(`d=~/no; find $d\tes -fprint x`)},
+		{name: "find substitution action after a backslash-tail start", want: "start path the guard cannot resolve", input: bash(`d=~/no; find $d\tes -name x $(echo -delete)`)},
+		{name: "find read word as a primary after a backslash-tail start", want: "start path the guard cannot resolve", input: bash(`read a; d=~/no; find $d\tes -name x -o $a`)},
+		{name: "find delete after -- from a backslash-tail start", want: "start path the guard cannot resolve", input: bash(`d=~/no; find -- $d\tes -delete`)},
+		{name: "find exec after -L -- from a backslash-tail start", want: "start path the guard cannot resolve", input: bash(`d=~/no; find -L -- $d\tes -exec rm {} +`)},
+		{name: "find delete from a start built at run time", want: "start path the guard cannot resolve", input: bash(`read d; find ~/work/$d -delete`)},
+		{name: "find execdir from a read start", want: "start path the guard cannot resolve", input: bash(`read d; find "$d" -execdir rm {} \;`)},
 		{name: "redirect into a leftover attest dir", want: "/notes/.attest/e2, inside the personal store", input: bash("echo x > ~/notes/.attest/e2")},
 		{name: "append to index", want: "/notes/MEMORY.md, inside the personal store", input: bash("echo x >> $HOME/notes/MEMORY.md")},
 		{name: "fact by shell", want: "/notes/facts/a.md, inside the personal store", input: bash(`printf x > "@H/notes/facts/a.md"`)},
@@ -458,6 +467,12 @@ func TestShellDenies(t *testing.T) {
 func TestShellAllows(t *testing.T) {
 	sb := newSandbox(t)
 	for _, c := range []call{
+		{name: "find without a delete on a start built at run time", input: bash(`read d; find $d -name x`)},
+		{name: "find print from a start with a backslash tail", input: bash(`d=~/no; find $d\tes -name x -print`)},
+		{name: "find with two read starts", input: bash(`read a b; find "$a" "$b" -name x`)},
+		{name: "find with a read start and a read pattern", input: bash(`read d pat; find "$d" -name "$pat"`)},
+		{name: "find delete in tmp", input: bash(`find /tmp/x -delete`)},
+		{name: "find delete from a resolved var", input: bash(`S=/tmp/x; find $S -delete`)},
 		{name: "project write", input: bash("echo x > ~/work/notes.md")},
 		{name: "past the parse budget and not writing", input: bash(strings.Repeat("$(", 300) + "true" + strings.Repeat(")", 300))},
 		{name: "sibling store name", input: bash("echo x > ~/notes-old/MEMORY.md")},

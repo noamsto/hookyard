@@ -32,6 +32,9 @@ type Access struct {
 	DirLost bool
 	// Unresolved names the first write the reader cannot resolve, "" if none.
 	Unresolved string
+	// Unbounded names the first write the reader cannot bound to any path,
+	// which the guard denies wherever it may land, "" if none.
+	Unbounded string
 	// Code names the first shell code the reader cannot see, "" if none.
 	Code string
 	// OwnNames are the fields of the words of each call that is an
@@ -159,6 +162,7 @@ type out struct {
 	// cdable are the names whose values a cd operand has added to dirs.
 	cdable     map[string]bool
 	unresolved string
+	unbounded  string
 	// redefined names a call withdrawal made an unknown program.
 	redefined string
 	code      string
@@ -557,6 +561,7 @@ func (r *reader) result() Access {
 		Dirs:       o.dirs,
 		DirLost:    o.dirLost,
 		Unresolved: o.unresolved,
+		Unbounded:  o.unbounded,
 		Code:       r.code,
 		OwnNames:   o.ownList,
 		Options:    o.options,

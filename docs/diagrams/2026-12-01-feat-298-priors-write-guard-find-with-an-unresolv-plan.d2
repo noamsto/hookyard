@@ -1,0 +1,14 @@
+direction: right
+cmd: "d=~/no; find \$d\\tes -delete" {shape: oval}
+starts: "reader.findStarts\n\$d\\tes stays unresolved"
+why: "gate.findWhy (changed)\nunresolved start → flag, keep scanning\n-delete off read list → unbounded" {style.stroke: green}
+cc: "reader.classifyCall (changed)\nrecords out.unbounded"  {style.stroke: green}
+acc: "gate.Access\n+ Unbounded (new)" {style.stroke: green}
+g45: "guard.shell checks 4-5\nopaque prefix / own words"
+g6: "guard.shell check 6 (new)\nUnbounded → deny" {style.stroke: green}
+deny: "DENIED\nmay write into a store" {style.stroke: green; style.font-color: green}
+ro: "find \$d -name x\n(read-only)" {shape: oval}
+allow: "allowed as before"
+cmd -> starts -> why -> cc -> acc -> g45 -> g6 -> deny
+ro -> why: "no off-list primary" {style.stroke-dash: 3}
+why -> allow {style.stroke-dash: 3}

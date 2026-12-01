@@ -398,6 +398,9 @@ type verdict struct {
 	targets []arg
 	// why names an unresolved write the model finds.
 	why string
+	// unbounded marks a write from a start path the reader cannot resolve, so
+	// it may land anywhere.
+	unbounded bool
 }
 
 type kind int
@@ -463,8 +466,8 @@ func classify(name string, args []arg) verdict {
 		}
 		return unknown
 	case "find":
-		if why := findWhy(args); why != "" {
-			return verdict{kind: unknownKind, why: why}
+		if why, unbounded := findWhy(args); why != "" {
+			return verdict{kind: unknownKind, why: why, unbounded: unbounded}
 		}
 		return verdict{}
 	case "git":
@@ -719,14 +722,19 @@ loop:
 
 // findWhy names why a find call may write or run something: an action or
 // other primary not on the closed list, or a word that does not render where
-// it may be one; "" when it only reads.
-func findWhy(args []arg) string {
+// it may be one; "" when it only reads. unbounded also reports when the write
+// may start from a path the reader cannot resolve.
+func findWhy(args []arg) (why string, unbounded bool) {
+	const runtimeWhy = "runs find with an expression built at run time"
 	i := 0
 leading:
 	for i < len(args) && args[i].ok {
 		switch w := args[i].text; {
 		case w == "-H", w == "-L", w == "-P":
 			i++
+		case w == "--":
+			i++
+			break leading
 		case w == "-D":
 			i += 2
 		case strings.HasPrefix(w, "-O") && digits(w[2:]):
@@ -735,11 +743,13 @@ leading:
 			break leading
 		}
 	}
+	runtime := false
 	for ; i < len(args); i++ {
 		a := args[i]
 		if !a.ok {
+			unbounded = true
 			if a.text == "" || strings.ContainsAny(a.text[:1], "-(!),") {
-				return "runs find with an expression built at run time"
+				runtime = true
 			}
 			continue
 		}
@@ -750,7 +760,10 @@ leading:
 	for i < len(args) {
 		a := args[i]
 		if !a.ok {
-			return "runs find with an expression built at run time"
+			if !unbounded {
+				return runtimeWhy, false
+			}
+			return runtimeWhy + " from a start path the guard cannot resolve", true
 		}
 		switch w := a.text; {
 		case slices.Contains(findValue, w), newerXY(w):
@@ -758,10 +771,16 @@ leading:
 		case slices.Contains(findFlag, w):
 			i++
 		default:
-			return "runs find with " + w
+			if unbounded {
+				return "runs find with " + w + " from a start path the guard cannot resolve", true
+			}
+			return "runs find with " + w, false
 		}
 	}
-	return ""
+	if runtime {
+		return runtimeWhy, false
+	}
+	return "", false
 }
 
 // newerXY reports find's -newerXY test.
@@ -1745,6 +1764,9 @@ func (r *reader) classifyCall(ce *syntax.CallExpr, f feed) {
 	}
 	if v.why != "" {
 		r.unresolved(v.why)
+		if v.unbounded && r.out.unbounded == "" {
+			r.out.unbounded = v.why
+		}
 	}
 	switch v.kind {
 	case readKind:
