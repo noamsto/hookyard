@@ -470,7 +470,7 @@ func TestShellAllows(t *testing.T) {
 		{name: "find without a delete on a start built at run time", input: bash(`read d; find $d -name x`)},
 		{name: "find print from a start with a backslash tail", input: bash(`d=~/no; find $d\tes -name x -print`)},
 		{name: "find with two read starts", input: bash(`read a b; find "$a" "$b" -name x`)},
-		{name: "find with a read start and a read pattern", input: bash(`read d p; find "$d" -name "$p"`)},
+		{name: "find with a read start and a read pattern", input: bash(`read d pat; find "$d" -name "$pat"`)},
 		{name: "find delete in tmp", input: bash(`find /tmp/x -delete`)},
 		{name: "find delete from a resolved var", input: bash(`S=/tmp/x; find $S -delete`)},
 		{name: "project write", input: bash("echo x > ~/work/notes.md")},
