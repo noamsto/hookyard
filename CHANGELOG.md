@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/noamsto/hookyard/compare/v1.1.0...v1.1.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **priors:** write guard denies a find write from a start path it cannot resolve ([#298](https://github.com/noamsto/hookyard/issues/298)) ([#318](https://github.com/noamsto/hookyard/issues/318)) ([6055f1a](https://github.com/noamsto/hookyard/commit/6055f1a8292f4ece4e1a5d84444c7d42e8fa4a1e))
+
 ## [1.1.0](https://github.com/noamsto/hookyard/compare/v1.0.0...v1.1.0) (2026-11-30)
 
 
