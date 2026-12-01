@@ -152,6 +152,8 @@ func TestShellAccessReadOnly(t *testing.T) {
 		{name: "find start split by IFS", cmd: "IFS=x; d=/sx-delete; find $d", writes: true, unresolved: "runs find with an expression built at run time"},
 		{name: "find with an empty argument", cmd: `find . -name ""`},
 		{name: "find start with a backslash tail", cmd: `d=/s; find $d\x -delete`, writes: true, unresolved: "runs find with -delete from a start path the guard cannot resolve", unbounded: "runs find with -delete from a start path the guard cannot resolve"},
+		{name: "find with a leading --", cmd: "find -- /s -delete", writes: true, targets: []string{"/s"}, unresolved: "runs find with -delete"},
+		{name: "find run-time primary after an unresolved start", cmd: "read d a; find /s/$d -name x $a", writes: true, unresolved: "runs find with an expression built at run time from a start path the guard cannot resolve", unbounded: "runs find with an expression built at run time from a start path the guard cannot resolve"},
 		{name: "find start with a brace tail", cmd: "d=/s; find $d/{a,b} -delete", writes: true, unresolved: "runs find with -delete from a start path the guard cannot resolve", unbounded: "runs find with -delete from a start path the guard cannot resolve"},
 		{name: "find start set to two paths", cmd: "TZ=/a; TZ=/b; find $TZ -name x", writes: true, unresolved: "runs find with an expression built at run time"},
 		{name: "find start set to a primary", cmd: "d=-delete; find . $d", writes: true, unresolved: "runs find with an expression built at run time"},

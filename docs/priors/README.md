@@ -669,11 +669,11 @@ order:
    operands, inline code, sed script, option values, and its heredoc or
    here-string body (`sed -n 'w ~/notes/facts/a.md'`,
    `python3 -c "…open('~/notes/x','w')…"` with the path written out);
-6. a `find` with an action or another primary off its read list runs
-   from a start path the guard cannot resolve (`d=~/no; find $d\tes
-   -delete`, `find "$d" -exec grep x {} +`): it may start in a store,
-   so it is denied wherever it lands, read-only `-exec` commands
-   included.
+6. a `find` with an action, another primary off its read list, or a
+   primary built at run time runs from a start path the guard cannot
+   resolve (`d=~/no; find $d\tes -delete`, `find "$d" -exec grep x {}
+   +`): it may start in a store, so it is denied wherever it lands,
+   read-only `-exec` commands included.
 
 Everything else is allowed. That includes opaque code, a dir change the
 guard cannot tell, a run-time name or a prefix that is only an ancestor of a
@@ -980,7 +980,8 @@ not see:
   check and the write.
 
 What the guard refuses stays on the near side of these: a write it can
-resolve, and an unresolved write whose own words name a store path. The
+resolve, an unresolved write whose own words name a store path, and a
+`find` write from a start path it cannot resolve. The
 stronger option, a dedicated store user that makes the checkouts unwritable
 to the agent uid, is tracked in
 [#284](https://github.com/noamsto/hookyard/issues/284).

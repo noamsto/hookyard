@@ -732,6 +732,9 @@ leading:
 		switch w := args[i].text; {
 		case w == "-H", w == "-L", w == "-P":
 			i++
+		case w == "--":
+			i++
+			break leading
 		case w == "-D":
 			i += 2
 		case strings.HasPrefix(w, "-O") && digits(w[2:]):
@@ -760,11 +763,7 @@ leading:
 			if !unbounded {
 				return runtimeWhy, false
 			}
-			// After an unresolved start a later literal action must still be
-			// seen; a misparse here only adds denials.
-			runtime = true
-			i++
-			continue
+			return runtimeWhy + " from a start path the guard cannot resolve", true
 		}
 		switch w := a.text; {
 		case slices.Contains(findValue, w), newerXY(w):
