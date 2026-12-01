@@ -22,9 +22,11 @@ var (
 	wrappers = []string{"env", "sudo", "doas", "command", "exec", "time", "nice", "nohup", "xargs", "timeout", "stdbuf", "builtin"}
 	fetchers = []string{"curl", "wget", "xh", "http", "https", "aria2c", "lynx", "w3m", "links", "elinks"}
 	// inert commands search or print their arguments and never run one as a command.
-	inert      = []string{"grep", "egrep", "fgrep", "rg", "which", "whereis", "type"}
-	forgesAny  = []string{"hub", "tea", "jira"}
-	forgeLocal = []string{"auth", "config", "alias", "completion", "help", "version", "secret", "variable", "ssh-key", "gpg-key"}
+	inert     = []string{"grep", "egrep", "fgrep", "rg", "which", "whereis", "type"}
+	forgesAny = []string{"hub", "tea", "jira"}
+	// forgedLocal are the forged subcommands that print only local state.
+	forgedLocal = []string{"serve", "invalidate", "hooks", "status", "version", "help"}
+	forgeLocal  = []string{"auth", "config", "alias", "completion", "help", "version", "secret", "variable", "ssh-key", "gpg-key"}
 	// forgeWrite verbs print only a URL or status the agent itself caused.
 	forgeWrite = []string{"create", "close", "reopen", "edit", "update", "comment", "note", "merge", "approve", "ready", "lock", "unlock", "delete", "transfer", "pin", "unpin", "review", "subscribe", "unsubscribe"}
 	schemes    = []string{"http://", "https://", "ftp://"}
@@ -32,7 +34,7 @@ var (
 	// in the unset environment.
 	shellSet = []string{"PATH", "PWD", "OLDPWD", "SHELL", "BASH", "BASH_VERSION", "OSTYPE", "HOSTTYPE", "MACHTYPE", "UID", "EUID", "PPID", "HOSTNAME", "0"}
 	// maxListed is the length of the longest listed name.
-	maxListed = len(slices.MaxFunc(slices.Concat(fetchers, forgesAny), func(a, b string) int { return len(a) - len(b) }))
+	maxListed = len(slices.MaxFunc(slices.Concat(fetchers, forgesAny, []string{"forged"}), func(a, b string) int { return len(a) - len(b) }))
 
 	// echo -e reads an octal escape as \0NNN where printf reads \NNN.
 	echoOctal = regexp.MustCompile(`\\0([0-7]{1,3})`)
@@ -942,7 +944,7 @@ func gluedValue(w string) string {
 }
 
 func listed(name string) bool {
-	return slices.Contains(fetchers, name) || slices.Contains(forgesAny, name) || name == "gh" || name == "glab"
+	return slices.Contains(fetchers, name) || slices.Contains(forgesAny, name) || name == "gh" || name == "glab" || name == "forged"
 }
 
 // segmentIngests judges one command's fields. Unless its command word is inert,
@@ -959,7 +961,7 @@ func segmentIngests(words []string) string {
 	return namesIngest(words[start:], start > 0)
 }
 
-// namesIngest judges every listed name in words. A gh/glab word with no group
+// namesIngest judges every listed name in words. A gh/glab/forged word with no group
 // after it that is not the command's first word may take its arguments from
 // stdin or a placeholder (`xargs gh`); notFirst says words[0] is not.
 func namesIngest(words []string, notFirst bool) string {
@@ -976,7 +978,7 @@ func namesIngest(words []string, notFirst bool) string {
 			return "fetcher"
 		case slices.Contains(forgesAny, name):
 			return "forge"
-		case name == "gh" || name == "glab":
+		case name == "gh" || name == "glab" || name == "forged":
 			if next == nil {
 				next = nonFlags(words)
 			}
@@ -985,7 +987,13 @@ func namesIngest(words []string, notFirst bool) string {
 			if group == "" && (i > 0 || notFirst) {
 				return "forge-bare"
 			}
-			if forgeIngests(group, verb) {
+			if name == "forged" {
+				// Like gh, a bare forged prints only usage; any subcommand
+				// not known local may fall through to gh.
+				if group != "" && !slices.Contains(forgedLocal, group) {
+					return "forge-read"
+				}
+			} else if forgeIngests(group, verb) {
 				return "forge-read"
 			}
 		}
@@ -1125,7 +1133,7 @@ func involves(text string) bool {
 			return true
 		}
 	}
-	for _, names := range [][]string{fetchers, forgesAny, {"gh", "glab"}} {
+	for _, names := range [][]string{fetchers, forgesAny, {"gh", "glab", "forged"}} {
 		for _, name := range names {
 			if subsequence(text, name) {
 				return true
