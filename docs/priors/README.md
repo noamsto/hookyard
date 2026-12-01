@@ -240,7 +240,9 @@ view`, an inert command after any wrapper flag (`xargs -0 grep curl`,
 `sudo -u bob grep curl`: the flag may take it as its value), a path argument
 whose last element is a listed name (`go test ./internal/http`), `gh` / `glab`
 with no group anywhere but as the first word of its command (`xargs gh`,
-`sudo gh`: its arguments may come from stdin or a placeholder), a listed name
+`sudo gh`: its arguments may come from stdin or a placeholder), `forged` (the
+local gh cache) the same way, where every subcommand but `serve`, `invalidate`,
+`hooks`, `status`, `version` and `help` is a read, a listed name
 later in a `gh` / `glab` write or local segment (`gh pr comment 1 --body
 curl`), a listed name glued to `--opt=`, `KEY=` or a fused short option
 (`--title=curl`, `GIT_PAGER=curl`, `rsync -avxh`, whose `xh` is a fetcher),
