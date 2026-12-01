@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/noamsto/hookyard/compare/v1.1.1...v1.2.0) (2026-12-01)
+
+
+### Features
+
+* **priors:** gate classifies forged reads as forge-read ([#323](https://github.com/noamsto/hookyard/issues/323)) ([7d68d1e](https://github.com/noamsto/hookyard/commit/7d68d1e2819119503bdfbed7c220efc3793fa258))
+
 ## [1.1.1](https://github.com/noamsto/hookyard/compare/v1.1.0...v1.1.1) (2026-12-01)
 
 
