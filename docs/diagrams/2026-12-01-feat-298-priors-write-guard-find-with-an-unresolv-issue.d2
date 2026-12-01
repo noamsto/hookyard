@@ -1,0 +1,10 @@
+direction: right
+cmd: "d=~/no; find \$d\\tes -delete" {shape: oval}
+starts: "reader.findStarts\n\$d\\tes stays unresolved"
+why: "gate.findWhy\nunresolved start → returns\n'expression built at run time'\n(-delete never seen)"
+cc: "reader.classifyCall\nunresolved + unknown\nopaque target, prefix \"\""
+acc: "gate.Access\nUnresolved, Opaque [\"\"]"
+g4: "guard.shell check 4\nopaque prefix inside store? no"
+g5: "guard.shell check 5\nown words name store? no"
+allow: "ALLOWED\nbash expands to ~/notes" {style.stroke: red; style.font-color: red}
+cmd -> starts -> why -> cc -> acc -> g4 -> g5 -> allow

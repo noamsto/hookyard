@@ -23,7 +23,7 @@ func accessHost(env map[string]string) *Host {
 }
 
 // accessCase pins what ShellAccess reports for one command. A nil slice is
-// not checked; unresolved and code are compared exactly, "" meaning none.
+// not checked; unresolved, unbounded and code are compared exactly, "" meaning none.
 type accessCase struct {
 	name, cmd  string
 	env        map[string]string
@@ -34,6 +34,7 @@ type accessCase struct {
 	dirs       []string
 	lost       bool
 	unresolved string
+	unbounded  string
 	code       string
 	own        []string
 	notOwn     []string
@@ -76,6 +77,9 @@ func (c accessCase) check(t *testing.T) {
 	}
 	if acc.DirLost != c.lost {
 		t.Errorf("DirLost = %v, want %v", acc.DirLost, c.lost)
+	}
+	if acc.Unbounded != c.unbounded {
+		t.Errorf("Unbounded = %q, want %q", acc.Unbounded, c.unbounded)
 	}
 	if acc.Unresolved != c.unresolved {
 		t.Errorf("Unresolved = %q, want %q", acc.Unresolved, c.unresolved)
@@ -147,10 +151,13 @@ func TestShellAccessReadOnly(t *testing.T) {
 		{name: "find start set to a path", cmd: "d=/s/x; find $d -name x -newer $d/y"},
 		{name: "find start split by IFS", cmd: "IFS=x; d=/sx-delete; find $d", writes: true, unresolved: "runs find with an expression built at run time"},
 		{name: "find with an empty argument", cmd: `find . -name ""`},
-		{name: "find start with a backslash tail", cmd: `d=/s; find $d\x -delete`, writes: true, unresolved: "runs find with an expression built at run time"},
-		{name: "find start with a brace tail", cmd: "d=/s; find $d/{a,b} -delete", writes: true, unresolved: "runs find with an expression built at run time"},
+		{name: "find start with a backslash tail", cmd: `d=/s; find $d\x -delete`, writes: true, unresolved: "runs find with -delete from a start path the guard cannot resolve", unbounded: "runs find with -delete from a start path the guard cannot resolve"},
+		{name: "find start with a brace tail", cmd: "d=/s; find $d/{a,b} -delete", writes: true, unresolved: "runs find with -delete from a start path the guard cannot resolve", unbounded: "runs find with -delete from a start path the guard cannot resolve"},
 		{name: "find start set to two paths", cmd: "TZ=/a; TZ=/b; find $TZ -name x", writes: true, unresolved: "runs find with an expression built at run time"},
 		{name: "find start set to a primary", cmd: "d=-delete; find . $d", writes: true, unresolved: "runs find with an expression built at run time"},
+		{name: "find action from a start built at run time", cmd: "read d; find /s/$d -fls f", writes: true, unresolved: "runs find with -fls from a start path the guard cannot resolve", unbounded: "runs find with -fls from a start path the guard cannot resolve"},
+		{name: "find start with a run-time tail read only", cmd: "read d; find /s/$d -name x"},
+		{name: "xargs find with a replaced start", cmd: "xargs -I{} find {} -delete", writes: true, unresolved: "takes find's operands from stdin", unbounded: "runs find with -delete from a start path the guard cannot resolve"},
 		{name: "find start set to a path and another value", cmd: "d=/s/x; d=-delete; find . $d", writes: true, unresolved: "runs find with an expression built at run time"},
 		{name: "git log", cmd: "git log --oneline -n 3 -- /h/a", notTargets: []string{"/h/a"}},
 		{name: "git config flag", cmd: "git -c core.pager=x log", writes: true},

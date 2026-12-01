@@ -253,8 +253,9 @@ func CallDir(envelopeCWD string, input json.RawMessage) string {
 // target, each option value that may be the dir a target is relative to, each
 // unresolved target's literal prefix that reaches into a store, and, for a
 // write the reader cannot resolve, the words it names that are inside a store
-// or are a hard link to a store file. Anything else, a command past the
-// parse budget included, is allowed under a sound config.
+// or are a hard link to a store file, and a find write from a start path the
+// guard cannot resolve. Anything else, a command past the parse budget
+// included, is allowed under a sound config.
 func (g *Guard) shell(cwd string, texts []string) string {
 	acc := gate.ShellAccess(g.host, texts...)
 	if acc.Unreadable == "fallback" {
@@ -299,6 +300,9 @@ func (g *Guard) shell(cwd string, texts []string) string {
 	}
 	if reach := c.ownReach(acc.OwnNames); reach != "" {
 		return deny("the command %s, which the guard cannot resolve, and %s", acc.Unresolved, reach)
+	}
+	if acc.Unbounded != "" {
+		return deny("the command %s, so it may write into a store", acc.Unbounded)
 	}
 	return ""
 }
