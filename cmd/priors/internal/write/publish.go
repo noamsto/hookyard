@@ -157,5 +157,5 @@ func callerMessage(subject string, opt PublishOptions) string {
 // restrictIndex sets the index to 0640: WriteIndex writes 0644, and the
 // store's files give nothing to others.
 func restrictIndex(r store.Root) error {
-	return os.Chmod(filepath.Join(r.Path, store.IndexFile), 0o640)
+	return os.Chmod(filepath.Join(r.Path, store.IndexFile), 0o640) //nolint:gosec // group read for the owner, nothing for others (design §3)
 }
