@@ -64,10 +64,15 @@ type Result struct {
 	Reports       []string
 }
 
+// Deps are the write path's collaborators. Publish hands a published fact's
+// final bytes to the store service when the trust file's [boundary] is on,
+// since the checkout then belongs to the store account; it returns the
+// service's path, index reports and commit warning.
 type Deps struct {
 	Rules   gate.Rules
 	Scanner gate.Scanner
 	Now     func() time.Time
+	Publish func(ctx context.Context, id route.StoreID, raw []byte) (path string, reports []string, warning string, err error)
 }
 
 // ErrRefusal marks an error that is the write path's own decision not to
@@ -184,19 +189,23 @@ func add(ctx context.Context, cfg config.Config, req Request, d Deps, lock bool)
 		res.Path = root.PathFor(f, "")
 		res.Outcome = "published"
 	}
-	if err := root.CheckWrite(filepath.Dir(res.Path)); err != nil {
-		// A filesystem error is the machinery failing, which a retry may clear;
-		// the rest are the store's policy messages.
-		if _, ok := errors.AsType[*fs.PathError](err); ok {
-			return Result{}, err
-		}
-		return Result{}, refusalError{msg: err.Error()}
+	if err := checkWrite(root, filepath.Dir(res.Path)); err != nil {
+		return Result{}, err
 	}
 	if req.DryRun {
 		return res, nil
 	}
 	if data, err = f.Marshal(); err != nil {
 		return Result{}, err
+	}
+	if res.Outcome == "published" && cfg.Boundary != nil {
+		if d.Publish == nil {
+			return Result{}, refused("the checkout belongs to the store account; publishing goes through the store service")
+		}
+		if res.Path, res.Reports, res.Warning, err = d.Publish(ctx, dest.Store, data); err != nil {
+			return Result{}, err
+		}
+		return res, nil
 	}
 	if err := atomicfile.Write(res.Path, data, 0o644); err != nil {
 		return Result{}, err
@@ -252,6 +261,20 @@ func refusal(findings []lint.Finding) error {
 		msgs[i] = f.String()
 	}
 	return refusalError{msg: strings.Join(msgs, "; ")}
+}
+
+// checkWrite is root.CheckWrite with its error sorted: a filesystem error is
+// the machinery failing, which a retry may clear; the rest are the store's
+// policy messages, and so refusals.
+func checkWrite(root store.Root, dir string) error {
+	err := root.CheckWrite(dir)
+	if err == nil {
+		return nil
+	}
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
+		return err
+	}
+	return refusalError{msg: err.Error()}
 }
 
 // checkDuplicate refuses a name the destination already holds. A store's

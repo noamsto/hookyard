@@ -76,7 +76,7 @@
         };
 
         packages = let
-          vendorHash = "sha256-7WjrSgJ3hDpt+YTUZpmB5O6iWnQEw/trYARrbmGFWDg=";
+          vendorHash = "sha256-6PzrVNcvzAxDp47F1YzXWI0i9z0VcDL96nVJ8j/o0bU=";
           hookyard = pkgs.buildGoModule {
             pname = "hookyard";
             version = "0.1.0";

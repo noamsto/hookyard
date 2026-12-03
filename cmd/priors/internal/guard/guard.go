@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/noamsto/hookyard/cmd/priors/internal/config"
@@ -38,11 +39,12 @@ const (
 	// maxNodes and maxDepth bound the walk of a tool's JSON input.
 	maxNodes = 1 << 14
 	maxDepth = 16
-	// maxFiles bounds the store files walked to match a hard link.
-	maxFiles = 1 << 16
 	// maxPath bounds a string under an unknown key that is judged as a path.
 	maxPath = 4096
 )
+
+// linkBudget bounds the store files walked to match a hard link.
+var linkBudget = 1 << 16
 
 // kind is what a guarded root is.
 type kind int
@@ -101,12 +103,17 @@ type Paths struct {
 	// Config is the user config file, which may link elsewhere. Its dir is
 	// guarded as well when it is priors' own.
 	Config string
+	// Boundary is the trust file's filesystem boundary, nil when it is off.
+	Boundary *Boundary
 }
 
 // ForConfig takes the paths from cfg, which was loaded from the config file at
 // path.
 func ForConfig(cfg config.Config, path string) Paths {
 	p := Paths{State: cfg.State(), Config: path}
+	if cfg.Boundary != nil {
+		p.Boundary = &Boundary{UID: cfg.Boundary.UID}
+	}
 	if cfg.PersonalStore != "" {
 		p.Stores = append(p.Stores, Store{"personal", cfg.PersonalStore})
 	}
@@ -134,12 +141,21 @@ type Guard struct {
 	// broken is why the paths are unknown: the guard then denies every call
 	// that may write.
 	broken error
+	// boundary is the filesystem boundary the trust file declares, nil when
+	// it is off. checkouts are the store paths as given, which detection
+	// checks through probe, once, into kernel.
+	boundary   *Boundary
+	checkouts  []string
+	probe      probe
+	kernelOnce sync.Once
+	kernel     kernelState
 }
 
 // New returns a guard over p, rendering shell paths in host.
 func New(p Paths, host *gate.Host) *Guard {
-	g := &Guard{host: host, fold: runtime.GOOS == "darwin"}
+	g := &Guard{host: host, fold: runtime.GOOS == "darwin", boundary: p.Boundary, probe: osProbe{}}
 	for _, s := range p.Stores {
+		g.checkouts = append(g.checkouts, s.Path)
 		label := "the " + s.Name + " store"
 		g.add(s.Path, kindStore, label)
 		g.add(filepath.Join(s.Path, store.IndexFile), kindIndex, label+"'s generated index")
@@ -255,11 +271,14 @@ func CallDir(envelopeCWD string, input json.RawMessage) string {
 // write the reader cannot resolve, the words it names that are inside a store
 // or are a hard link to a store file, and a find write from a start path the
 // guard cannot resolve. Anything else, a command past the parse budget
-// included, is allowed under a sound config.
+// included, is allowed under a sound config. The denials for what the guard
+// cannot tell (a reader failure, an unbounded find write, a word that may be
+// an unmatched hard link) go through uncertain, so a verified boundary
+// allows them.
 func (g *Guard) shell(cwd string, texts []string) string {
 	acc := gate.ShellAccess(g.host, texts...)
 	if acc.Unreadable == "fallback" {
-		return deny("the command is past what the guard reads (%s)", acc.Unreadable)
+		return g.uncertain(deny("the command is past what the guard reads (%s)", acc.Unreadable))
 	}
 	if g.broken != nil {
 		if acc.Writes || acc.Unreadable != "" {
@@ -290,6 +309,8 @@ func (g *Guard) shell(cwd string, texts []string) string {
 			return r
 		}
 	}
+	// A literal prefix inside a guarded root proves the write lands in it; one
+	// that only holds a root may land anywhere below, which is uncertainty.
 	for _, t := range acc.Opaque {
 		if r := c.prefix(t.Text); r.rel == inside {
 			return deny("the command may write through %q, which reaches into %s", t.Text+"…", r.root.label)
@@ -298,22 +319,29 @@ func (g *Guard) shell(cwd string, texts []string) string {
 	if acc.Unresolved == "" {
 		return ""
 	}
-	if reach := c.ownReach(acc.OwnNames); reach != "" {
-		return deny("the command %s, which the guard cannot resolve, and %s", acc.Unresolved, reach)
+	reach, proven := c.ownReach(acc.OwnNames)
+	if reach != "" {
+		reason := deny("the command %s, which the guard cannot resolve, and %s", acc.Unresolved, reach)
+		if proven {
+			return reason
+		}
+		return g.uncertain(reason)
 	}
 	if acc.Unbounded != "" {
-		return deny("the command %s, so it may write into a store", acc.Unbounded)
+		return g.uncertain(deny("the command %s, so it may write into a store", acc.Unbounded))
 	}
 	return ""
 }
 
 // ownReach names the first of the unresolved write's own words that is inside
 // a guarded root or is a hard link to a guarded file, or "" when none is.
-func (c *check) ownReach(own []string) string {
+// proven is false when the word only may be a hard link the guard cannot match.
+func (c *check) ownReach(own []string) (reach string, proven bool) {
+	var maybe string
 	for _, n := range own {
 		for _, p := range c.candidates(n) {
 			if r := c.relate(p, shellKinds); r.rel == inside {
-				return fmt.Sprintf("names %s, %s", p, describe(r.root, p))
+				return fmt.Sprintf("names %s, %s", p, describe(r.root, p)), true
 			}
 			if !filepath.IsAbs(p) {
 				continue
@@ -321,13 +349,30 @@ func (c *check) ownReach(own []string) string {
 			to, unknown := c.linked(p)
 			switch {
 			case unknown:
-				return fmt.Sprintf("names %s, which has hard links the guard cannot match to a store file", p)
+				if maybe == "" {
+					maybe = fmt.Sprintf("names %s, which has hard links the guard cannot match to a store file", p)
+				}
 			case len(to) > 0:
-				return fmt.Sprintf("names %s, a hard link to %s", p, to[0])
+				return fmt.Sprintf("names %s, a hard link to %s", p, to[0]), true
 			}
 		}
 	}
-	return ""
+	return maybe, false
+}
+
+// uncertain is reason, a denial for what the guard cannot tell, as the
+// filesystem boundary leaves it: "" when the boundary is in place, since the
+// kernel then refuses a store write, and reason with why it is not in place
+// when the switch is on but detection fails.
+func (g *Guard) uncertain(reason string) string {
+	if g.boundary == nil {
+		return reason
+	}
+	holds, why := g.boundaryHolds()
+	if holds {
+		return ""
+	}
+	return reason + " (the filesystem boundary is not in place: " + why + ")"
 }
 
 // optionDirs returns the existing dirs among the option values of a call, as
@@ -401,7 +446,14 @@ func (c *check) target(t gate.Target, cands []string) string {
 		to, unknown := c.linked(p)
 		switch {
 		case unknown:
-			return deny("the command writes %s, which has hard links the guard cannot match to a store file%s", p, argument(t, p))
+			// The config file and indexes are matched before the budgeted
+			// walk, so an unmatched link is either a store file, which the
+			// kernel guards when the boundary is in place, or a file the
+			// guard does not protect (the state and config residual).
+			if r := c.g.uncertain(deny("the command writes %s, which has hard links the guard cannot match to a store file%s", p, argument(t, p))); r != "" {
+				return r
+			}
+			continue
 		case len(to) > 0:
 			return deny("the command writes %s, a hard link to %s%s", p, to[0], argument(t, p))
 		}
@@ -563,7 +615,7 @@ type linkTarget struct {
 // is set too, and later relative dirs, which multiply the candidates, are not
 // followed; an absolute dir still is.
 func (g *Guard) newCheck(cwd string, dirs []string, lost bool) *check {
-	c := &check{g: g, budget: maxFiles, lost: lost, options: map[int][]string{}}
+	c := &check{g: g, budget: linkBudget, lost: lost, options: map[int][]string{}}
 	if filepath.IsAbs(cwd) {
 		c.dirs = c.candidates(cwd)
 	} else {

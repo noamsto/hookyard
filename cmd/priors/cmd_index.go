@@ -20,6 +20,7 @@ import (
 	"github.com/noamsto/hookyard/cmd/priors/internal/review"
 	"github.com/noamsto/hookyard/cmd/priors/internal/route"
 	"github.com/noamsto/hookyard/cmd/priors/internal/store"
+	"github.com/noamsto/hookyard/cmd/priors/internal/storesvc"
 	"github.com/noamsto/hookyard/cmd/priors/internal/tier1"
 )
 
@@ -399,12 +400,31 @@ func writeGroup(ctx context.Context, cfg config.Config, rules gate.Rules, scanne
 		return false, err
 	}
 	defer unlock()
-	for _, root := range g.roots {
-		changed, reports, err := root.WriteIndex(rules)
+	report := func(root store.Root, reports []string) {
 		for _, r := range reports {
 			s.errf("%s: %s\n", root.Path, r)
 			skipped = skipped || strings.HasPrefix(r, "skipped ")
 		}
+	}
+	for _, root := range g.roots {
+		if root.Kind == store.KindCheckout && cfg.Boundary != nil {
+			// The store account owns the checkout: its service regenerates
+			// and commits the index.
+			resp, err := storesvc.IndexVia(ctx, storeIDFor(cfg, root.Store))
+			if err != nil {
+				return skipped, fmt.Errorf("%s: %w", root.Path, err)
+			}
+			report(root, resp.Reports)
+			if resp.Path != "" {
+				s.outln("wrote", resp.Path)
+			}
+			if resp.Warning != "" {
+				s.errf("%s: warning: %s\n", root.Path, resp.Warning)
+			}
+			continue
+		}
+		changed, reports, err := root.WriteIndex(rules)
+		report(root, reports)
 		if err != nil {
 			return skipped, fmt.Errorf("%s: %w", root.Path, err)
 		}
@@ -418,7 +438,7 @@ func writeGroup(ctx context.Context, cfg config.Config, rules gate.Rules, scanne
 			}
 		}
 	}
-	if g.lock != "quarantine" {
+	if g.lock != "quarantine" && cfg.Boundary == nil {
 		lines, warnings := review.SyncLocked(ctx, cfg, route.StoreID(g.lock), rules, scanner)
 		for _, l := range lines {
 			s.outln(l)

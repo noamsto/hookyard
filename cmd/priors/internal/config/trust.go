@@ -169,7 +169,19 @@ type trust struct {
 		Personal *trustStore `toml:"personal"`
 		Work     *trustStore `toml:"work"`
 	} `toml:"stores"`
+
+	Boundary *trustBoundary `toml:"boundary"`
 }
+
+// trustBoundary is the optional [boundary] table. StoreUID is a pointer so an
+// absent key reads as missing, not as uid 0.
+type trustBoundary struct {
+	StoreUID *int64 `toml:"store_uid"`
+	Push     bool   `toml:"push"`
+}
+
+// maxStoreUID is the largest valid uid: 4294967295 is (uid_t)-1.
+const maxStoreUID = 4294967294
 
 type trustStore struct {
 	ID string `toml:"id"`
@@ -230,6 +242,14 @@ func readTrust(fsys StatFS, path string) (trust, error) {
 	}
 	if err := checkStore("stores.personal", *t.Stores.Personal); err != nil {
 		return trust{}, err
+	}
+	if b := t.Boundary; b != nil {
+		switch {
+		case b.StoreUID == nil:
+			return trust{}, errors.New("boundary.store_uid is required")
+		case *b.StoreUID < 1 || *b.StoreUID > maxStoreUID:
+			return trust{}, fmt.Errorf("boundary.store_uid %d must be in 1..%d", *b.StoreUID, maxStoreUID)
+		}
 	}
 	switch {
 	case t.Profile == "personal" && t.Stores.Work != nil:

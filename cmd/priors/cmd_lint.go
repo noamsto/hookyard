@@ -61,6 +61,9 @@ func cmdLint(args []string, s streams) int {
 			s.errln("config:", err)
 			return 2
 		}
+		if *moveFlagged && refuseUnderBoundary(cfg, "priors lint --move-flagged", s) {
+			return 1
+		}
 		if targets, err = configuredTargets(ctx, cfg, *storeFlag); err != nil {
 			s.errln(err)
 			return 1

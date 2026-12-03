@@ -616,6 +616,7 @@ func TestLoadRefusesTrustKeysInTheUserConfig(t *testing.T) {
 		"personal_store": "personal_store = \"/m/p\"\n",
 		"work_store":     "work_store = \"/m/w\"\n",
 		"attest_keys":    "[[attest_keys]]\nkey = \"x\"\n",
+		"boundary":       "[boundary]\nstore_uid = 961\n",
 	} {
 		t.Run(key, func(t *testing.T) {
 			trust := trustWith(t, "/m/personal", "/m/work")

@@ -32,6 +32,9 @@ remote = "git@github.com:you/priors.git"      # optional: the only URL this chec
 id     = "work-priors"                        # only on a work profile
 path   = "/home/you/memory/work"
 remote = "git@github.com:your-work-org/priors.git"
+[boundary]                                    # optional: the store account owns every checkout
+store_uid = 961                               # the store account's uid; the table turns the boundary on
+push      = true                              # the store service pushes after each commit (default false)
 ```
 
 `trust_root` and `attest_keys` are deprecated and ignored: attestation was
@@ -39,6 +42,17 @@ removed (#289), so neither key does anything and a trust file that still has
 them loads. The one exception is `trust_root = "separate"`, which is rejected
 with an "attestation was removed" error, since a host that set it expected a
 protection that no longer exists. Drop both keys.
+
+The `[boundary]` table turns on the filesystem boundary: a system account
+owns every checkout, the owner's uid can read it but not write it, and a
+write goes through the store service (`priors store serve`, below). The
+design is [store-boundary.md](../design/store-boundary.md). `store_uid` is
+required, an integer from 1 to 4294967294, and root is refused. `push` is the
+service's push switch, since the service runs as the store account and never
+reads `config.toml`; commit is always on for it. `config.toml` cannot set
+either key: naming `boundary` there is an error that names the trust file. An
+older `priors` fails closed on a trust file that has the table, as it does on
+any unknown key.
 
 Before reading, `priors` walks the path as traversed, symlinks and their
 targets included. Every component must be owned by root, each directory
@@ -135,6 +149,7 @@ priors search <terms...> [--repo R] [--any-repo] [--type T] [--scope S] [--all]
 priors lint [--store S] [--move-flagged] | priors lint --dir D --kind K [--work-org O ...]
 priors index [--text] [--engine claude-code]   # session_start output (envelope on stdin)
 priors index --write         # regenerate every MEMORY.md
+priors store serve personal|work   # the store service, run by its socket unit as the store account
 ```
 
 `priors lint --since` is a deprecated no-op: it only fed the removed attest
@@ -377,6 +392,44 @@ single-owner tool for same-uid agents and the mechanism was never deployed. A
 leftover `.attest/` directory in a store is ignored by `lint`, the readers,
 `index` and the commit.
 
+### priors store serve
+
+The store service of
+[store-boundary.md §5](../design/store-boundary.md#5-the-store-service-the-narrow-entry-point).
+Its socket unit runs it, one process per connection, as the store account,
+with the connection on stdin and stdout; nobody runs it by hand. The command
+line is fixed: `priors store serve personal` or `priors store serve work`.
+Anything else (a missing or extra argument, a word starting with `-`, a path,
+`..`, a case variant, an unknown verb) exits 2 before a byte is read.
+
+Before it reads a request, it requires that the trust file loads and has
+`[boundary]`, that its real and effective uid both equal `store_uid`, that the
+named store is configured, and that stdin is a unix stream socket whose peer
+credentials can be read. The peer's uid goes into each commit as a
+`Priors-Caller-Uid:` trailer. A refusal here goes to stderr, and the client
+reports that the service closed without a reply.
+
+The request is one JSON object of at most 64 KiB, read to EOF and decoded
+strictly (unknown fields, trailing data and a missing or unknown `v` or `op`
+are refused). It carries an `op` of `publish` (with the whole fact file) or
+`index`, and never names a store, a path, a flag or an option. `publish`
+re-runs every gate that does not depend on the caller's session: the fact
+must be `confidence: proposed` and `node_type: memory` with no `flags`; then
+the lint, the secret scanner, the content and size gates, the checkout's pin
+check, the duplicate check, the write check, the atomic write, the commit gate
+and, when `[boundary] push` is set, the push gate. `index` regenerates the
+checkout's `MEMORY.md` and commits it when it changed. The reply is one JSON
+object: `published`, `indexed`, `refused` (policy) or `failed` (machinery).
+
+The socket is `<root>/<store id>.sock`, with the root compiled in:
+`/run/priors-store` on Linux and `/var/run/priors-store` on darwin.
+
+Under `[boundary]`, `add` sends a `published` fact through `publish`, and
+`index --write` indexes a checkout through `index`; `flagged` and
+`quarantined` facts and the local indexes stay with the caller. `import`,
+`lint --move-flagged` and `attest` refuse before any lock or write until their
+service ops land, since they write the checkout.
+
 ### Reading the session-start block
 
 On Claude Code the block groups facts by type (`feedback`, `project`,
@@ -573,9 +626,38 @@ guard denies a tool call that would write
   `priors`, else the config file);
 - any dir holding one of these (`rm -rf ~`).
 
+With the filesystem boundary in place (store-boundary.md §7), the guard is
+advisory: the kernel refuses the write and the guard explains it first. The
+boundary counts as in place when the trust file has `[boundary]` and, for
+every configured store, the filesystem agrees: no ancestor of the store path
+is writable by the calling process or owned by its euid, the resolved
+checkout is a directory owned by `store_uid` that the process can neither
+write nor own, and a walk of the checkout (no symlinks followed, 20000
+entries, `.git/objects` files skipped) finds every directory and file
+unwritable and not owned by the euid. The check runs only when a shell
+verdict would otherwise deny for uncertainty. Then these shell verdicts
+become allows: a command past what the reader reads; shell code it cannot
+read (`eval`, arithmetic over a run-time value), where the proven checks
+below still run on whatever it resolved; a target with hard links the walk
+could not match once its budget ran out; an opaque target whose literal
+prefix only holds a guarded root (`/`, `~/`, or the `//…` left when a URL is
+split at its colon); and an unresolved write, from a dir the guard cannot
+tell or with a guarded root in reach. These stay denied: a write while the
+command runs in a guarded root, a resolved target inside or holding a guarded
+root, a hard link to a guarded file, an opaque target whose literal prefix
+lies inside a guarded root, and any write under a broken config.
+Tools that are not a shell are judged as before. With the switch on but the
+boundary not in place, every verdict is the one below, and a denial that the
+boundary would have lifted gains the clause "(the filesystem boundary is not
+in place: <first failing check>)". Two residuals remain: priors' state dir and
+config are the owner's, so an unreadable command that writes them is allowed
+under the boundary, and a host where the agent's uid can reach root (a
+rootful `docker` group, a trusted Nix user) is not closed by file modes.
+
 The stores are the ones the trust file pins, so the guard covers every
 configured store. A shell command cannot have its content judged, so a shell
-write anywhere in a store is denied, and so is any write while the command
+write anywhere in a store is denied (unless the boundary is in place, as
+above), and so is any write while the command
 runs in a store or changes into one. Paths resolve
 against the call's cwd and every dir the command changes into, with `..` and
 symlinks resolved as the kernel does, and also with `..` cleaned first, as
@@ -1055,3 +1137,12 @@ Rolling out the review-PR flow on an existing store:
    inside an engine session. Facts that now pass publish; the rest are flagged
    again and proposed for review. Delete the moved-aside copy once you have
    checked nothing is missing (`gtrash put`).
+
+Under `[boundary]` a checkout is not in the owner's home. Each lives at
+`<root>/<store id>`, owned by the store account, under a root-owned root
+(`/var/lib/priors-store` on NixOS, `/var/db/priors-store` on darwin), with the
+owner's user in the account's group for read and traverse only. The trust
+file's `path` names it. Move an existing store by a fresh clone as the store
+account, never a `chown`: the old checkout's `.git/config` or hooks could have
+been written by an agent and would then run as the account. Push what is
+unpushed from the old checkout, then delete it.

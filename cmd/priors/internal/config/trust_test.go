@@ -507,3 +507,70 @@ func TestLoadTrustReadsOnlyTheTrustFile(t *testing.T) {
 		t.Errorf("missing trust file: %v, want ErrNoTrust", err)
 	}
 }
+
+func TestReadTrustBoundary(t *testing.T) {
+	rejected := map[string]struct{ table, want string }{
+		"uid zero":     {"[boundary]\nstore_uid = 0\n", "store_uid"},
+		"uid negative": {"[boundary]\nstore_uid = -1\n", "store_uid"},
+		"uid too big":  {"[boundary]\nstore_uid = 4294967295\n", "store_uid"},
+		"uid string":   {"[boundary]\nstore_uid = \"961\"\n", "store_uid"},
+		"no uid":       {"[boundary]\npush = true\n", "boundary.store_uid is required"},
+		"unknown key":  {"[boundary]\nstore_uid = 961\nextra = 1\n", "unknown keys: boundary.extra"},
+	}
+	for name, c := range rejected {
+		t.Run(name, func(t *testing.T) {
+			f := etcFS()
+			f[etcTrust] = file(validTrust + c.table)
+			_, err := readTrust(f, etcTrust)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("readTrust = %v, want an error containing %q", err, c.want)
+			}
+		})
+	}
+
+	accepted := map[string]struct {
+		table string
+		want  *Boundary
+	}{
+		"absent":        {"", nil},
+		"uid and push":  {"[boundary]\nstore_uid = 961\npush = true\n", &Boundary{UID: 961, Push: true}},
+		"push defaults": {"[boundary]\nstore_uid = 961\n", &Boundary{UID: 961}},
+		"largest uid":   {"[boundary]\nstore_uid = 4294967294\n", &Boundary{UID: 4294967294}},
+		"smallest uid":  {"[boundary]\nstore_uid = 1\n", &Boundary{UID: 1}},
+	}
+	for name, c := range accepted {
+		t.Run(name, func(t *testing.T) {
+			f := etcFS()
+			f[etcTrust] = file(validTrust + c.table)
+			got, err := loadTrust(etcTrust, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.Boundary, c.want) {
+				t.Errorf("loadTrust Boundary = %+v, want %+v", got.Boundary, c.want)
+			}
+		})
+	}
+}
+
+func TestLoadAndLoadPathsCarryTheBoundary(t *testing.T) {
+	isolate(t)
+	trustPath := writeTrust(t, trustBody("/m/personal", "/m/work")+"\n[boundary]\nstore_uid = 961\npush = true\n")
+	want := &Boundary{UID: 961, Push: true}
+
+	paths, err := loadWith(filepath.Join(t.TempDir(), "absent.toml"), trustPath, fakeRoot{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(paths.Boundary, want) {
+		t.Errorf("LoadPaths Boundary = %+v, want %+v", paths.Boundary, want)
+	}
+
+	full, err := load(writeConfig(t, sample), trustPath, fakeRoot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(full.Boundary, want) {
+		t.Errorf("Load Boundary = %+v, want %+v", full.Boundary, want)
+	}
+}
