@@ -98,6 +98,9 @@ func Publish(ctx context.Context, cfg config.Config, id route.StoreID, raw []byt
 		return Result{}, err
 	}
 	_, reports, err := checkout.WriteIndex(d.Rules)
+	if err == nil {
+		err = restrictIndex(checkout)
+	}
 	if err != nil {
 		_ = os.Remove(path)
 		return Result{}, err
@@ -124,6 +127,9 @@ func IndexCheckout(ctx context.Context, cfg config.Config, id route.StoreID, opt
 		return Result{}, err
 	}
 	changed, reports, err := checkout.WriteIndex(d.Rules)
+	if err == nil {
+		err = restrictIndex(checkout)
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -146,4 +152,10 @@ func knownStore(id route.StoreID) error {
 
 func callerMessage(subject string, opt PublishOptions) string {
 	return fmt.Sprintf("%s\n\nPriors-Caller-Uid: %d", subject, opt.CallerUID)
+}
+
+// restrictIndex sets the index to 0640: WriteIndex writes 0644, and the
+// store's files give nothing to others.
+func restrictIndex(r store.Root) error {
+	return os.Chmod(filepath.Join(r.Path, store.IndexFile), 0o640)
 }

@@ -130,8 +130,10 @@ func cmdAdd(args []string, s streams) int {
 		s.errln("warning:", res.Warning)
 	}
 	s.outln(addLine(res))
-	if res.Outcome == "flagged" && cfg.Boundary != nil {
-		s.errln("warning: review: the store account owns the checkout and its service has no review op yet, so the flagged fact is not proposed")
+	if cfg.Boundary != nil {
+		if res.Outcome == "flagged" {
+			s.errln("warning: review: the store account owns the checkout and its service has no review op yet, so the flagged fact is not proposed")
+		}
 	} else if res.Outcome != "quarantined" {
 		lines, warnings := review.Sync(ctx, cfg, res.Store, rules, scanner)
 		for _, l := range lines {

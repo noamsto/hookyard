@@ -271,7 +271,10 @@ func CallDir(envelopeCWD string, input json.RawMessage) string {
 // write the reader cannot resolve, the words it names that are inside a store
 // or are a hard link to a store file, and a find write from a start path the
 // guard cannot resolve. Anything else, a command past the parse budget
-// included, is allowed under a sound config.
+// included, is allowed under a sound config. The denials for what the guard
+// cannot tell (a reader failure, an unbounded find write, a word that may be
+// an unmatched hard link) go through uncertain, so a verified boundary
+// allows them.
 func (g *Guard) shell(cwd string, texts []string) string {
 	acc := gate.ShellAccess(g.host, texts...)
 	if acc.Unreadable == "fallback" {
@@ -334,6 +337,7 @@ func (g *Guard) shell(cwd string, texts []string) string {
 // a guarded root or is a hard link to a guarded file, or "" when none is.
 // proven is false when the word only may be a hard link the guard cannot match.
 func (c *check) ownReach(own []string) (reach string, proven bool) {
+	var maybe string
 	for _, n := range own {
 		for _, p := range c.candidates(n) {
 			if r := c.relate(p, shellKinds); r.rel == inside {
@@ -345,13 +349,15 @@ func (c *check) ownReach(own []string) (reach string, proven bool) {
 			to, unknown := c.linked(p)
 			switch {
 			case unknown:
-				return fmt.Sprintf("names %s, which has hard links the guard cannot match to a store file", p), false
+				if maybe == "" {
+					maybe = fmt.Sprintf("names %s, which has hard links the guard cannot match to a store file", p)
+				}
 			case len(to) > 0:
 				return fmt.Sprintf("names %s, a hard link to %s", p, to[0]), true
 			}
 		}
 	}
-	return "", false
+	return maybe, false
 }
 
 // uncertain is reason, a denial for what the guard cannot tell, as the

@@ -423,6 +423,13 @@ func TestBoundaryUnmatchedLinkAllowed(t *testing.T) {
 		t.Errorf("unmatched link, detection failing:\n got: %s\nwant: %s", failing, off+notInPlace)
 	}
 
+	// An unmatched link among an unresolved write's words must not hide a
+	// word the guard can prove.
+	c = call{want: "inside priors' state dir", input: bash(`sed -n 'w @H/elsewhere/lnk' f; sed -n 'w @H/.local/state/priors/y' f`)}
+	off, on, _ = boundaryPair(t, sb, c)
+	wantDenied(t, c, off)
+	wantDenied(t, c, on)
+
 	c = call{want: "/work/hcfg, a hard link to", input: bash("echo y > @H/work/hcfg")}
 	off, on, _ = boundaryPair(t, sb, c)
 	wantDenied(t, c, off)
