@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/noamsto/hookyard/compare/v1.2.0...v1.3.0) (2026-12-03)
+
+
+### Features
+
+* **priors:** store boundary: a store account owns the checkouts, the guard turns advisory ([#284](https://github.com/noamsto/hookyard/issues/284)) ([#327](https://github.com/noamsto/hookyard/issues/327)) ([acf246e](https://github.com/noamsto/hookyard/commit/acf246ed5c41da8ff78a2f0df00d4cfdd00091e8))
+
 ## [1.2.0](https://github.com/noamsto/hookyard/compare/v1.1.1...v1.2.0) (2026-12-01)
 
 
