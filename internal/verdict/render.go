@@ -22,8 +22,12 @@ type Input struct {
 	// StopHookActive is set for turn_end on pi, Claude Code, Codex, agy, and
 	// Grok's native Stop. pi, Claude Code, and Codex read stop_hook_active.
 	// agy reads continuationActive: missing or false leaves this false, so
-	// the first deny still prints. Grok's native Stop reads stopHookActive.
-	// True means a block rendered now would not be acted on: on pi (D3,
+	// the first deny still prints. Grok's native Stop (cursor engine,
+	// canonical turn_end, native event exactly "Stop") reads stopHookActive.
+	// JSON true and false return themselves. A missing, null, or non-bool
+	// value is true, so an unreadable flag settles instead of forcing another
+	// continuation. Lowercase native "stop" and stop_hook_active are not that
+	// read. True means a block rendered now would not be acted on: on pi (D3,
 	// docs/design/hookyard.md §11.2) the bridge already spent this run's one
 	// continuation; on Claude Code, Codex, and Grok (§11.3) this Stop is
 	// already a continuation a Stop hook forced. On agy, continuationActive
@@ -422,7 +426,7 @@ func piAskDegradedReason(handlerReason string) string {
 //
 // StopHookActive short-circuits everything above: it means a block printed
 // here would be silently ignored — pi's bridge already spent this run's one
-// continuation (pi_bridge.ts's per-run cap), or Claude Code/Codex's engine
+// continuation (pi_bridge.ts's per-run cap), or Claude Code, Codex, or Grok
 // already forced one. Render reports that honestly — nothing printed,
 // Enforced true only for Abstain — rather than claiming an enforcement the
 // engine cannot act on.

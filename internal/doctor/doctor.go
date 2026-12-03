@@ -535,28 +535,29 @@ func cursorFindings(p Paths, dir, stateDir string) []Finding {
 		trust.Fix = "Open the target workspace in Cursor and accept its workspace-trust prompt."
 	}
 
-	return []Finding{trust, cursorRegistration(p, hooks), routerPath(vocab.Cursor, hooks), competingWriter(stateDir, hooks)}
+	// competingWriter stays on the legacy hooks file. Registration and the
+	// router path follow whichever file this binary actually runs.
+	reg, router := cursorRegistration(p, hooks)
+	return []Finding{trust, reg, router, competingWriter(stateDir, hooks)}
 }
 
-// cursorRegistration is today's cursor-file check, plus the Grok-native file
-// when the binary on PATH is Grok Build. cursor-agent and grok are two names
-// for one binary; a version line that starts with "grok" means the legacy
-// hooks file is not what runs the guards, so a marker only there is not a
-// pass. A version that does not start with "grok" does not read GrokHooks.
-// Neither name on PATH leaves the trust finding unknown, as before, and this
-// check stays on the cursor file alone.
-func cursorRegistration(p Paths, hooks string) Finding {
-	reg := registration(vocab.Cursor, hooks)
-	if !cursorVersionStartsWithGrok() {
-		return reg
+// cursorRegistration reports hookyard's registration and the router path it
+// names. When cursorVersionStartsWithGrok is true, both are computed from
+// p.GrokHooks only: a marker in the legacy hooks file is not a pass, and a
+// missing legacy file is not a failure. When the version does not start with
+// "grok", the legacy file is the only registration and router path, and
+// GrokHooks is not read. A missing or unreadable Grok file still carries the
+// install fix, the same advice a present file with no marker gets.
+func cursorRegistration(p Paths, hooks string) (Finding, Finding) {
+	path := hooks
+	if cursorVersionStartsWithGrok() {
+		path = p.GrokHooks
 	}
-	raw, err := os.ReadFile(p.GrokHooks) //nolint:gosec // path is operator config or derived from the state dir, never request input
-	if err != nil || !strings.Contains(string(raw), render.Marker) {
-		reg.Status = Fail
-		reg.Detail = "no hookyard entry in " + p.GrokHooks + "; run hookyard install"
+	reg := registration(vocab.Cursor, path)
+	if path == p.GrokHooks && reg.Status == Fail && reg.Fix == "" {
 		reg.Fix = "Run hookyard install."
 	}
-	return reg
+	return reg, routerPath(vocab.Cursor, path)
 }
 
 // cursorVersionStartsWithGrok reports whether the cursor binary on PATH

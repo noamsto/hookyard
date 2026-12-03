@@ -308,10 +308,13 @@ func agy(opts Options) error {
 		return err
 	}
 
-	if err := render.WriteAgy(hooksPath, entries); err != nil {
+	// The table is written before hooks.json, matching claudeCode. A failed
+	// table write must not leave hooks.json pointing at a route that prints
+	// nothing.
+	if err := manifest.WritePluginTable(tablePath, handlers); err != nil {
 		return err
 	}
-	if err := manifest.WritePluginTable(tablePath, handlers); err != nil {
+	if err := render.WriteAgy(hooksPath, entries); err != nil {
 		return err
 	}
 	if !markerExists {

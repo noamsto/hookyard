@@ -1,7 +1,7 @@
 # Captured hook payloads
 
 Real hook payloads, captured from live agent sessions on 2026-09-10,
-2026-09-15, 2026-09-17, 2026-09-22, 2026-09-23 and 2026-09-26. These are the ground truth
+2026-09-15, 2026-09-17, 2026-09-22, 2026-09-23, 2026-09-26 and 2026-12-03. These are the ground truth
 behind §7's inbound field table; before them, that table was derived from
 each engine's documentation.
 
@@ -136,6 +136,10 @@ scratch `--settings` overlay whose hooks dumped stdin, via `claude -p --model
 haiku 'Reply with the single word ok.'`. `Notification` and `PreCompact`
 don't fire in a headless `-p` run, so they were not captured this way.
 
+The agy files came from a scratch plugin stdin log, captured 2026-12-03.
+`grok-PreToolUse.json` came from a project `.grok/hooks` PreToolUse handler
+the same day.
+
 Cursor, Codex and Claude Code all refused to load hooks until their
 directory was trusted, which is recorded in §8. Pi does not belong in that
 list: it does gate project-local resources behind its own trust store, but
@@ -248,7 +252,8 @@ inferred rather than captured.
 
 This repo is public, and these fixtures are published — so beyond the probe
 scaffolding, anything that identifies the machine or account that captured
-them is redacted too. Three things, all mechanical:
+them is redacted too. Three things, all mechanical, on the captures through
+2026-09-26:
 
 - `user_email` (Cursor only) is replaced with `<REDACTED-EMAIL>`.
 - The throwaway probe directory prefix is replaced with `<PROBE>`. Pi's
@@ -269,6 +274,11 @@ them is redacted too. Three things, all mechanical:
   that both Claude Code and Cursor derive from the real cwd rather than the
   scratched probe root, so the earlier `<PROBE>` substitution alone didn't
   catch it.
+
+On the 2026-12-03 agy and grok files, scratch `cwd` and `workspacePaths`
+remain `/tmp` paths, as does grok's `workspaceRoot`. Transcript and artifact
+paths were collapsed to the bare token `<PROBE>` because the suffix was not
+kept.
 
 Session, turn and tool-call identifiers are left as captured. They identify
 sessions that no longer exist and are the shape of the fields, which is the

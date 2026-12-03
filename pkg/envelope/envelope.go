@@ -122,10 +122,12 @@ func present(native map[string]json.RawMessage, key string) bool {
 // (agy-PreToolUse.json). A Grok-native payload stays on the cursor engine and
 // reads hook_event_name, sessionId, toolName, and toolInput
 // (grok-PreToolUse.json). After the tool name is normalized, tool_input gains
-// the guard keys those shapes don't spell: command from CommandLine for an
-// agy shell call, file_path and path from Path for an agy file call, and
-// file_path copied from path for Grok. command stays the shell key. The raw
-// payload remains Native either way.
+// the keys the guard reads. The engine executes agy's CommandLine and Path,
+// and Grok's path, so a decoy guard key must not win: a non-empty CommandLine
+// overwrites command, a non-empty Path overwrites file_path and path, and a
+// non-empty Grok path overwrites file_path. An empty CommandLine does not
+// create an empty command. command stays the shell key. The raw payload
+// remains Native either way.
 func From(engine vocab.Engine, native map[string]json.RawMessage) *Envelope {
 	nativeEvent, sessionID, toolName, toolInput, cwdValue := shapeFields(engine, native)
 	canonicalEvent, _ := vocab.InboundEvent(engine, nativeEvent)
@@ -199,28 +201,29 @@ func objectField(obj map[string]json.RawMessage, key string) map[string]json.Raw
 	return out
 }
 
-// agyToolInput turns toolCall.args into the guard shape. A shell call whose
-// args have no command gets {"command": <CommandLine>}. A Read or Write whose
-// args have no file_path or path gets those keys copied from Path. Args that
-// already spell the guard key are kept. An empty CommandLine or Path is not
-// copied: an empty guard key looks like a call a guard can allow.
+// agyToolInput turns toolCall.args into the guard shape. The engine executes
+// CommandLine and Path, so a decoy guard key must not win. A non-empty
+// CommandLine overwrites command on a Bash call. When command is absent, the
+// result is {"command": <CommandLine>} alone. An empty CommandLine does not
+// create an empty command. A non-empty Path on a Read or Write overwrites
+// file_path and path. An empty Path is not copied: an empty guard key looks
+// like a call a guard can allow.
 func agyToolInput(toolName string, args map[string]json.RawMessage) json.RawMessage {
 	if len(args) == 0 {
 		return nil
 	}
 	switch toolName {
 	case "Bash":
-		if !present(args, "command") && stringField(args, "CommandLine") != "" {
-			return append(append([]byte(`{"command":`), args["CommandLine"]...), '}')
+		if stringField(args, "CommandLine") != "" {
+			if !present(args, "command") {
+				return append(append([]byte(`{"command":`), args["CommandLine"]...), '}')
+			}
+			args["command"] = args["CommandLine"]
 		}
 	case "Read", "Write":
 		if path := args["Path"]; stringField(args, "Path") != "" {
-			if !present(args, "file_path") {
-				args["file_path"] = path
-			}
-			if !present(args, "path") {
-				args["path"] = path
-			}
+			args["file_path"] = path
+			args["path"] = path
 		}
 	}
 	raw, err := json.Marshal(args)
@@ -230,10 +233,10 @@ func agyToolInput(toolName string, args map[string]json.RawMessage) json.RawMess
 	return raw
 }
 
-// grokToolInput copies toolInput.path onto file_path when file_path is
-// absent, and leaves command as the shell key. A payload that already has
-// file_path, or has no path, is returned unchanged so its bytes stay the
-// ones the engine sent.
+// grokToolInput copies a non-empty toolInput.path onto file_path, overwriting
+// a decoy file_path. The engine executes path. command stays the shell key.
+// A payload with no path, or an empty path, is returned unchanged so its
+// bytes stay the ones the engine sent.
 func grokToolInput(raw json.RawMessage) json.RawMessage {
 	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
 		return nil
@@ -242,7 +245,7 @@ func grokToolInput(raw json.RawMessage) json.RawMessage {
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return raw
 	}
-	if present(obj, "file_path") || stringField(obj, "path") == "" {
+	if stringField(obj, "path") == "" {
 		return raw
 	}
 	obj["file_path"] = obj["path"]
@@ -352,8 +355,13 @@ func (e *Envelope) PiOutcome() string {
 // forced continuation. pi's native per-turn turn_end payload never carries
 // this field. agy's Stop reads continuationActive (agy-Stop.json): JSON true
 // and false return themselves, and a missing, null, or non-bool value reads
-// false, leaving renderTurnEnd free to print. Every other engine and event
-// reads false: no decision there consults it.
+// false, leaving renderTurnEnd free to print. Grok's native Stop — cursor
+// engine, canonical turn_end, native event exactly "Stop" — reads
+// stopHookActive. JSON true and false return themselves. A missing, null,
+// or non-bool value returns true, so an unreadable flag settles instead of
+// forcing another continuation. Lowercase native "stop" and the snake_case
+// key stop_hook_active are not read. Every other engine and event reads
+// false.
 func (e *Envelope) StopHookActive() bool {
 	var unreadable bool
 	key := "stop_hook_active"
@@ -368,6 +376,12 @@ func (e *Envelope) StopHookActive() bool {
 		// free to print.
 		unreadable = false
 		key = "continuationActive"
+	case e.Engine == vocab.Cursor && e.CanonicalEvent == vocab.TurnEnd && e.NativeEvent == "Stop":
+		// Grok's native Stop loop bound is stopHookActive. Missing, null,
+		// and non-bool settle, so an unreadable flag does not force another
+		// continuation. Lowercase "stop" and stop_hook_active are not read.
+		unreadable = true
+		key = "stopHookActive"
 	default:
 		return false
 	}

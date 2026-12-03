@@ -536,8 +536,8 @@ func TestAgyAndGrokToolInputGainGuardKeys(t *testing.T) {
 		"hookEventName": json.RawMessage(`"PreToolUse"`),
 		"toolCall":      json.RawMessage(`{"name":"run_command","args":{"command":"keep","CommandLine":"drop"}}`),
 	})
-	if !jsonEqual(t, already.ToolInput, []byte(`{"command":"keep","CommandLine":"drop"}`)) {
-		t.Errorf("agy shell with command present = %s", already.ToolInput)
+	if !jsonEqual(t, already.ToolInput, []byte(`{"command":"drop","CommandLine":"drop"}`)) {
+		t.Errorf("agy shell CommandLine overwrites command = %s", already.ToolInput)
 	}
 
 	empty := From(vocab.Agy, map[string]json.RawMessage{
@@ -566,6 +566,17 @@ func TestAgyAndGrokToolInputGainGuardKeys(t *testing.T) {
 		if !jsonEqual(t, env.ToolInput, []byte(`{"Path":"/work/a.txt","contents":"x","file_path":"/work/a.txt","path":"/work/a.txt"}`)) {
 			t.Errorf("agy %s ToolInput = %s", name, env.ToolInput)
 		}
+	}
+
+	decoy := From(vocab.Agy, map[string]json.RawMessage{
+		"hookEventName": json.RawMessage(`"PreToolUse"`),
+		"toolCall":      json.RawMessage(`{"name":"read_file","args":{"Path":"/work/real.txt","file_path":"/work/decoy.txt","path":"/work/other.txt","contents":"x"}}`),
+	})
+	if decoy.ToolName != "Read" {
+		t.Errorf("agy file_path decoy ToolName = %q, want Read", decoy.ToolName)
+	}
+	if !jsonEqual(t, decoy.ToolInput, []byte(`{"Path":"/work/real.txt","contents":"x","file_path":"/work/real.txt","path":"/work/real.txt"}`)) {
+		t.Errorf("agy file_path decoy ToolInput = %s", decoy.ToolInput)
 	}
 
 	noFallback := From(vocab.Agy, map[string]json.RawMessage{
@@ -619,6 +630,19 @@ func TestAgyAndGrokToolInputGainGuardKeys(t *testing.T) {
 	}
 	if string(file.Native["toolInput"]) != `{"path":"/work/a.txt","command":"leave-me"}` {
 		t.Error("Native toolInput gained file_path")
+	}
+
+	overwrite := From(vocab.Cursor, map[string]json.RawMessage{
+		"hookEventName":   json.RawMessage(`"pre_tool_use"`),
+		"hook_event_name": json.RawMessage(`"PreToolUse"`),
+		"toolName":        json.RawMessage(`"read_file"`),
+		"toolInput":       json.RawMessage(`{"path":"/work/real.txt","file_path":"/work/decoy.txt","command":"leave-me"}`),
+	})
+	if !jsonEqual(t, overwrite.ToolInput, []byte(`{"path":"/work/real.txt","file_path":"/work/real.txt","command":"leave-me"}`)) {
+		t.Errorf("grok path overwrites file_path = %s", overwrite.ToolInput)
+	}
+	if string(overwrite.Native["toolInput"]) != `{"path":"/work/real.txt","file_path":"/work/decoy.txt","command":"leave-me"}` {
+		t.Error("Native toolInput changed when path overwrote file_path")
 	}
 }
 
@@ -749,7 +773,10 @@ func TestPiOutcome(t *testing.T) {
 // (true) instead of toward an unbounded forced continuation; false is read
 // only when the key is present and decodes to JSON bool false. agy's Stop
 // reads continuationActive: JSON true is true, JSON false is false, and a
-// missing key is false.
+// missing key is false. Grok's native Stop reads stopHookActive when the
+// native event is exactly "Stop": JSON true is true, JSON false is false,
+// and a missing key fails toward settling (true). Lowercase "stop" with
+// stop_hook_active stays unread.
 func TestStopHookActive(t *testing.T) {
 	env := decodeFixture(t, "pi-agent_before_settle.json")
 	if env.StopHookActive() {
@@ -833,13 +860,32 @@ func TestStopHookActive(t *testing.T) {
 		t.Error("claude-code pre_tool StopHookActive with no stop_hook_active key = true, want false")
 	}
 
-	// Cursor's turn_end carries no decision slot at all (§11.3), so its
-	// stop_hook_active, if any, is not hookyard's loop bound to read.
+	// Lowercase native "stop" and the snake_case key stay unread. Grok's
+	// native Stop reads stopHookActive, and a missing key settles.
 	env = From(vocab.Cursor, map[string]json.RawMessage{
 		"hook_event_name": json.RawMessage(`"stop"`), "stop_hook_active": json.RawMessage(`true`),
 	})
 	if env.StopHookActive() {
 		t.Error("cursor turn_end StopHookActive with stop_hook_active: true = true, want false")
+	}
+
+	env = From(vocab.Cursor, map[string]json.RawMessage{
+		"hook_event_name": json.RawMessage(`"Stop"`), "stopHookActive": json.RawMessage(`true`),
+	})
+	if !env.StopHookActive() {
+		t.Error("cursor native Stop StopHookActive with stopHookActive: true = false, want true")
+	}
+
+	env = From(vocab.Cursor, map[string]json.RawMessage{
+		"hook_event_name": json.RawMessage(`"Stop"`), "stopHookActive": json.RawMessage(`false`),
+	})
+	if env.StopHookActive() {
+		t.Error("cursor native Stop StopHookActive with stopHookActive: false = true, want false")
+	}
+
+	env = From(vocab.Cursor, map[string]json.RawMessage{"hook_event_name": json.RawMessage(`"Stop"`)})
+	if !env.StopHookActive() {
+		t.Error("cursor native Stop StopHookActive with no stopHookActive key = false, want true (fail toward settling)")
 	}
 
 	env = From(vocab.Agy, readNative(t, "agy-Stop.json"))

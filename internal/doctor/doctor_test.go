@@ -270,3 +270,91 @@ func TestCursorRegistrationPassesWhenGrokVersionHasTheMarker(t *testing.T) {
 		t.Fatalf("status = %v, want Pass; detail=%q", reg.Status, reg.Detail)
 	}
 }
+
+func TestCursorRegistrationPassesOnGrokFileWhenLegacyHooksAreMissing(t *testing.T) {
+	stubVersion(t, map[string]string{"cursor-agent": "grok 2.0.9"})
+	root := t.TempDir()
+	router := writeRouterBinary(t, root, true)
+	cursorHome := filepath.Join(root, "cursor")
+	if err := os.MkdirAll(cursorHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	grok := filepath.Join(root, "grok", "hookyard.json")
+	if err := render.WriteGrok(grok, []render.Entry{{
+		Event:   "preToolUse",
+		Matcher: "Shell",
+		Command: routedCommand(router, vocab.Cursor, filepath.Join(root, "state")),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	findings := cursorFindings(Paths{
+		CursorHome: cursorHome,
+		AgyHooks:   filepath.Join(root, "agy-hooks.json"),
+		GrokHooks:  grok,
+	}, root, "")
+	reg := findByCheck(t, findings, "hookyard registered")
+	if reg.Status != Pass {
+		t.Fatalf("registration = %v, want Pass; detail=%q", reg.Status, reg.Detail)
+	}
+	if !strings.Contains(reg.Detail, grok) {
+		t.Errorf("detail = %q, want the grok hooks file named", reg.Detail)
+	}
+	legacy := filepath.Join(cursorHome, "hooks.json")
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy hooks file = %v, want it missing", err)
+	}
+	if strings.Contains(reg.Detail, legacy) {
+		t.Errorf("detail = %q, names the missing legacy file", reg.Detail)
+	}
+	rp := findByCheck(t, findings, "router path")
+	if rp.Status != Pass {
+		t.Fatalf("router path = %v, want Pass; detail=%q", rp.Status, rp.Detail)
+	}
+	if strings.Contains(rp.Detail, legacy) {
+		t.Errorf("router path detail = %q, names the missing legacy file", rp.Detail)
+	}
+}
+
+func TestCursorRouterPathFailsOnGrokCommandWhenLegacyHooksAreValid(t *testing.T) {
+	stubVersion(t, map[string]string{"cursor-agent": "grok 2.0.9"})
+	root := t.TempDir()
+	cursorHome, _ := markedCursorHooks(t, root)
+
+	for _, tc := range []struct {
+		name    string
+		missing bool
+	}{
+		{name: "missing", missing: true},
+		{name: "not-executable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var router string
+			if tc.missing {
+				router = filepath.Join(root, tc.name, "bin", "hookyard")
+			} else {
+				router = writeRouterBinary(t, filepath.Join(root, tc.name), false)
+			}
+			grok := filepath.Join(root, tc.name, "hookyard.json")
+			if err := render.WriteGrok(grok, []render.Entry{{
+				Event:   "preToolUse",
+				Matcher: "Shell",
+				Command: routedCommand(router, vocab.Cursor, filepath.Join(root, "state")),
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			findings := cursorFindings(Paths{
+				CursorHome: cursorHome,
+				AgyHooks:   filepath.Join(root, "agy-hooks.json"),
+				GrokHooks:  grok,
+			}, root, "")
+			rp := findByCheck(t, findings, "router path")
+			if rp.Status != Fail {
+				t.Fatalf("router path = %v, want Fail; detail=%q", rp.Status, rp.Detail)
+			}
+			if !strings.Contains(rp.Detail, router) {
+				t.Errorf("detail = %q, want the grok command %q", rp.Detail, router)
+			}
+		})
+	}
+}
