@@ -199,6 +199,9 @@ func TestPublish(t *testing.T) {
 	if perm := info.Mode().Perm(); perm != 0o640 {
 		t.Errorf("mode = %v, want 0640", perm)
 	}
+	if idx, err := os.Stat(filepath.Join(checkout.Path, store.IndexFile)); err != nil || idx.Mode().Perm() != 0o640 {
+		t.Errorf("index stat = %v, %v, want mode 0640", idx, err)
+	}
 	if !indexLists(t, checkout, "served-fact") {
 		t.Error("checkout MEMORY.md does not list the fact")
 	}
