@@ -1,0 +1,15 @@
+{
+  "artifactDirectoryPath": "<PROBE>",
+  "conversationId": "0b1496c6-e7c9-4a35-9300-01b90ff75fa7",
+  "cwd": "/tmp/tmp.EZGXR8Nipu/work",
+  "hookEventName": "PostInvocation",
+  "initialNumSteps": 1,
+  "invocationNum": 0,
+  "lastUserInput": "Reply pong. Run echo pong with run_command.",
+  "modelName": "gemini-4-neon-high",
+  "rootConversationId": "0b1496c6-e7c9-4a35-9300-01b90ff75fa7",
+  "transcriptPath": "<PROBE>",
+  "workspacePaths": [
+    "/tmp/tmp.EZGXR8Nipu/work"
+  ]
+}

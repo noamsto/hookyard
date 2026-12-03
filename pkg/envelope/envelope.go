@@ -31,7 +31,7 @@ type Envelope struct {
 	Native         map[string]json.RawMessage `json:"native"`
 }
 
-// ErrUnknownEngine means none of Detect's three discriminators matched.
+// ErrUnknownEngine means none of Detect's discriminators matched.
 // Detect never guesses an engine: a wrong guess would point a guard's
 // tool-name branch at the wrong vocabulary, and a fail-open router would
 // then abstain on every call on that engine forever with nothing visible to
@@ -45,6 +45,13 @@ var ErrUnknownEngine = errors.New("envelope: unknown engine")
 //  2. prompt_id or effort present -> Claude Code
 //  3. turn_id present -> Codex
 //  4. pi_version present -> Pi
+//  5. conversationId or workspacePaths present -> agy
+//  6. both hookEventName and hook_event_name present, and cursor_version
+//     absent -> Cursor (Grok-native; grok-PreToolUse.json)
+//
+// Rules 5 and 6 sit after the original four so a payload that already
+// matches one of those stays on that engine. Neither new key set appears in
+// a previously committed fixture under docs/design/fixtures/hook-payloads/.
 //
 // "Present" means the key exists and is not JSON null: a null discriminator
 // is an absent value, not evidence of an engine.
@@ -83,7 +90,21 @@ func Detect(native map[string]json.RawMessage) (vocab.Engine, error) {
 	if present(native, "pi_version") {
 		return vocab.Pi, nil
 	}
+	if present(native, "conversationId") || present(native, "workspacePaths") {
+		return vocab.Agy, nil
+	}
+	if grokNative(native) {
+		return vocab.Cursor, nil
+	}
 	return "", ErrUnknownEngine
+}
+
+// grokNative reports a Grok-native cursor payload: both event spellings, and
+// no cursor_version. Legacy cursor is cursor_version alone
+// (cursor-preToolUse.json). grok-PreToolUse.json has both names and neither
+// version field.
+func grokNative(native map[string]json.RawMessage) bool {
+	return present(native, "hookEventName") && present(native, "hook_event_name") && !present(native, "cursor_version")
 }
 
 func present(native map[string]json.RawMessage, key string) bool {
@@ -95,30 +116,141 @@ func present(native map[string]json.RawMessage, key string) bool {
 }
 
 // From builds the normalized envelope for one engine's raw payload.
+//
+// Legacy engines read hook_event_name, session_id, tool_name, and tool_input.
+// agy reads hookEventName, conversationId, toolCall.name, and toolCall.args
+// (agy-PreToolUse.json). A Grok-native payload stays on the cursor engine and
+// reads hook_event_name, sessionId, toolName, and toolInput
+// (grok-PreToolUse.json). After the tool name is normalized, tool_input gains
+// the guard keys those shapes don't spell: command from CommandLine for an
+// agy shell call, file_path and path from Path for an agy file call, and
+// file_path copied from path for Grok. command stays the shell key. The raw
+// payload remains Native either way.
 func From(engine vocab.Engine, native map[string]json.RawMessage) *Envelope {
-	nativeEvent := stringField(native, "hook_event_name")
+	nativeEvent, sessionID, toolName, toolInput, cwdValue := shapeFields(engine, native)
 	canonicalEvent, _ := vocab.InboundEvent(engine, nativeEvent)
 
 	e := &Envelope{
-		Engine: engine,
-		// Absent hook_event_name/session_id decode to "" via stringField: no
-		// branch, no error.
+		Engine:         engine,
 		CanonicalEvent: canonicalEvent,
 		NativeEvent:    nativeEvent,
-		// session_id, not prompt_id/turn_id/generation_id: all four engines
-		// send it, and the narrower per-engine id would leave three engines
-		// unhandled.
-		SessionID: stringField(native, "session_id"),
-		Cwd:       cwd(native),
-		Protocol:  vocab.Protocol(nativeEvent),
-		ToolName:  vocab.InboundTool(engine, stringField(native, "tool_name")),
-		// Passed through verbatim: Cursor's own tool_input.cwd == "" survives
-		// as "". The fallback in cwd() below is envelope-level only.
-		ToolInput: native["tool_input"],
-		Native:    native,
+		SessionID:      sessionID,
+		Cwd:            cwdValue,
+		Protocol:       vocab.Protocol(nativeEvent),
+		ToolName:       toolName,
+		ToolInput:      toolInput,
+		Native:         native,
 	}
 	synthesizeShell(e, native)
 	return e
+}
+
+// shapeFields reads the spellings this payload actually uses. agy and
+// Grok-native do not send the legacy hook_event_name / session_id / tool_name
+// / tool_input names, or they send them beside a second spelling.
+func shapeFields(engine vocab.Engine, native map[string]json.RawMessage) (nativeEvent, sessionID, toolName string, toolInput json.RawMessage, cwdValue string) {
+	switch engine {
+	case vocab.Agy:
+		nativeEvent = stringField(native, "hookEventName")
+		sessionID = stringField(native, "conversationId")
+		call := objectField(native, "toolCall")
+		toolName = vocab.AgyInboundTool(stringField(call, "name"))
+		toolInput = agyToolInput(toolName, objectField(call, "args"))
+		// agy sends cwd. An empty cwd stays empty: this shape has no
+		// workspace_roots fallback.
+		cwdValue = stringField(native, "cwd")
+	default:
+		if grokNative(native) {
+			nativeEvent = stringField(native, "hook_event_name")
+			sessionID = stringField(native, "sessionId")
+			toolName = vocab.GrokInboundTool(stringField(native, "toolName"))
+			toolInput = grokToolInput(native["toolInput"])
+			cwdValue = stringField(native, "cwd")
+			return nativeEvent, sessionID, toolName, toolInput, cwdValue
+		}
+		nativeEvent = stringField(native, "hook_event_name")
+		// Absent hook_event_name/session_id decode to "" via stringField: no
+		// branch, no error.
+		sessionID = stringField(native, "session_id")
+		// session_id, not prompt_id/turn_id/generation_id: the legacy engines
+		// send it, and the narrower per-engine id would leave the others
+		// unhandled.
+		toolName = vocab.InboundTool(engine, stringField(native, "tool_name"))
+		// Passed through verbatim: Cursor's own tool_input.cwd == "" survives
+		// as "". The fallback in cwd() below is envelope-level only.
+		toolInput = native["tool_input"]
+		cwdValue = cwd(native)
+	}
+	return nativeEvent, sessionID, toolName, toolInput, cwdValue
+}
+
+func objectField(obj map[string]json.RawMessage, key string) map[string]json.RawMessage {
+	if len(obj) == 0 {
+		return nil
+	}
+	raw, ok := obj[key]
+	if !ok || string(bytes.TrimSpace(raw)) == "null" {
+		return nil
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+// agyToolInput turns toolCall.args into the guard shape. A shell call whose
+// args have no command gets {"command": <CommandLine>}. A Read or Write whose
+// args have no file_path or path gets those keys copied from Path. Args that
+// already spell the guard key are kept. An empty CommandLine or Path is not
+// copied: an empty guard key looks like a call a guard can allow.
+func agyToolInput(toolName string, args map[string]json.RawMessage) json.RawMessage {
+	if len(args) == 0 {
+		return nil
+	}
+	switch toolName {
+	case "Bash":
+		if !present(args, "command") && stringField(args, "CommandLine") != "" {
+			return append(append([]byte(`{"command":`), args["CommandLine"]...), '}')
+		}
+	case "Read", "Write":
+		if path := args["Path"]; stringField(args, "Path") != "" {
+			if !present(args, "file_path") {
+				args["file_path"] = path
+			}
+			if !present(args, "path") {
+				args["path"] = path
+			}
+		}
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// grokToolInput copies toolInput.path onto file_path when file_path is
+// absent, and leaves command as the shell key. A payload that already has
+// file_path, or has no path, is returned unchanged so its bytes stay the
+// ones the engine sent.
+func grokToolInput(raw json.RawMessage) json.RawMessage {
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return raw
+	}
+	if present(obj, "file_path") || stringField(obj, "path") == "" {
+		return raw
+	}
+	obj["file_path"] = obj["path"]
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // cwd implements §7's cwd fallback, in the order the design calls
@@ -208,29 +340,38 @@ func (e *Envelope) PiOutcome() string {
 	return stringField(e.Native, "outcome")
 }
 
-// StopHookActive reads the native payload's stop_hook_active on turn_end
+// StopHookActive reads the native loop-bound flag on turn_end
 // (D3, docs/design/hookyard.md §11.2, §11.3), with an engine-dependent
 // default: pi's bridge caps its own continuations and hookyard authors pi's
-// payload, so a missing field safely reads "not yet continued" (false). On
-// Claude Code and Codex, hookyard's own rule is the only bound on the loop —
-// Codex has no engine-side cap at all, and Claude Code only a
+// payload, so a missing stop_hook_active safely reads "not yet continued"
+// (false). On Claude Code and Codex, hookyard's own rule is the only bound
+// on the loop — Codex has no engine-side cap at all, and Claude Code only a
 // warn-and-override backstop (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP) — and both
-// engines' Stop schemas make the field required, so an unreadable value must
-// fail toward settling (true) rather than toward an unbounded forced
-// continuation. pi's native per-turn turn_end payload never carries this
-// field. Every other engine and event reads false: no decision there
-// consults it.
+// engines' Stop schemas make stop_hook_active required, so an unreadable
+// value must fail toward settling (true) rather than toward an unbounded
+// forced continuation. pi's native per-turn turn_end payload never carries
+// this field. agy's Stop reads continuationActive (agy-Stop.json): JSON true
+// and false return themselves, and a missing, null, or non-bool value reads
+// false, leaving renderTurnEnd free to print. Every other engine and event
+// reads false: no decision there consults it.
 func (e *Envelope) StopHookActive() bool {
 	var unreadable bool
+	key := "stop_hook_active"
 	switch {
 	case e.Engine == vocab.Pi:
 		unreadable = false
 	case (e.Engine == vocab.ClaudeCode || e.Engine == vocab.Codex) && e.CanonicalEvent == vocab.TurnEnd:
 		unreadable = true
+	case e.Engine == vocab.Agy && e.CanonicalEvent == vocab.TurnEnd:
+		// agy-Stop.json's loop bound is continuationActive. Missing, null,
+		// and non-bool read false, so a missing key leaves renderTurnEnd
+		// free to print.
+		unreadable = false
+		key = "continuationActive"
 	default:
 		return false
 	}
-	raw, ok := e.Native["stop_hook_active"]
+	raw, ok := e.Native[key]
 	if !ok || string(bytes.TrimSpace(raw)) == "null" {
 		return unreadable
 	}

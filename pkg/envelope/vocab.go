@@ -13,6 +13,7 @@ const (
 	Codex      = vocab.Codex
 	Cursor     = vocab.Cursor
 	Pi         = vocab.Pi
+	Agy        = vocab.Agy
 )
 
 // The canonical events Envelope.CanonicalEvent carries.

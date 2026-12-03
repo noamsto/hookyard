@@ -23,8 +23,9 @@ import (
 // Schema is the identity contract's version. Diff short-circuits on a
 // mismatch: a witness and receipt written by two schema versions have nothing
 // meaningful to compare field-by-field. Bumped to 2 when PiSettings changed
-// type from string to []string, not just value.
-const Schema = 2
+// type from string to []string, not just value. Bumped to 3 when AgyHooks and
+// GrokHooks were added.
+const Schema = 3
 
 // Identity is the set of paths and inputs a home-manager generation and an
 // install run must agree on. Field names are a cross-language contract with
@@ -35,6 +36,8 @@ type Identity struct {
 	StateDir    string   `json:"stateDir"`
 	CodexConfig string   `json:"codexConfig"`
 	CursorHooks string   `json:"cursorHooks"`
+	AgyHooks    string   `json:"agyHooks"`
+	GrokHooks   string   `json:"grokHooks"`
 	PiSettings  []string `json:"piSettings"`
 	Hookyard    string   `json:"hookyard"`
 }
@@ -129,6 +132,12 @@ func Diff(w Witness, r Receipt) []string {
 	}
 	if w.CursorHooks != r.CursorHooks {
 		diffs = append(diffs, "cursor hooks")
+	}
+	if w.AgyHooks != r.AgyHooks {
+		diffs = append(diffs, "agy hooks")
+	}
+	if w.GrokHooks != r.GrokHooks {
+		diffs = append(diffs, "grok hooks")
 	}
 	if !slices.Equal(w.PiSettings, r.PiSettings) {
 		diffs = append(diffs, "pi settings")

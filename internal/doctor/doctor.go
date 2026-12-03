@@ -10,6 +10,7 @@ package doctor
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,6 +69,12 @@ type Paths struct {
 	CodexHome       string
 	CursorHome      string
 	PiAgentDir      string
+	// AgyHooks and GrokHooks are the hook files install writes, not engine
+	// home directories. Defaults are ~/.gemini/config/hooks.json and
+	// ~/.grok/hooks/hookyard.json. Findings read these fields and do not
+	// call UserHomeDir.
+	AgyHooks  string
+	GrokHooks string
 	// ClaudeSettingsFlags are the --settings values the claude launcher on
 	// PATH passes. Under Nix that overlay, not settings.json, is where
 	// hookyard's block lives, and nothing else on the machine names it (§4.4).
@@ -80,7 +87,7 @@ type Paths struct {
 	// a wrapper passing no --settings — renders as the same Unknown.
 	ClaudeLauncherUnread string
 	// StateDir is the operator's explicit --state-dir. Empty means none was
-	// given: Run recovers it from the --state-dir the four engines' emitted
+	// given: Run recovers it from the --state-dir the engines' emitted
 	// configs already name, rather than treating empty as shorthand for
 	// record.DefaultStateDir().
 	StateDir string
@@ -120,6 +127,8 @@ func DefaultPaths() (Paths, error) {
 		CodexHome:            codex,
 		CursorHome:           filepath.Join(home, ".cursor"),
 		PiAgentDir:           piAgentDir,
+		AgyHooks:             filepath.Join(home, ".gemini", "config", "hooks.json"),
+		GrokHooks:            filepath.Join(home, ".grok", "hooks", "hookyard.json"),
 		ClaudeSettingsFlags:  settingsFlags,
 		ClaudeLauncherUnread: launcherUnread,
 		GenerationWitness:    filepath.Join(configHome, "hookyard", "generation.json"),
@@ -153,6 +162,7 @@ func Run(p Paths, dir string) []Finding {
 	findings = append(findings, claudeFindings(p, dir, claude)...)
 	findings = append(findings, codexFindings(p, dir)...)
 	findings = append(findings, cursorFindings(p, dir, stateDir)...)
+	findings = append(findings, agyFindings(p)...)
 	findings = append(findings, generationFindings(p, stateDir)...)
 	findings = append(findings, piFindings(p, stateDir)...)
 	findings = append(findings, streamFindings(stateDir, disagreement, time.Now())...)
@@ -525,7 +535,101 @@ func cursorFindings(p Paths, dir, stateDir string) []Finding {
 		trust.Fix = "Open the target workspace in Cursor and accept its workspace-trust prompt."
 	}
 
-	return []Finding{trust, registration(vocab.Cursor, hooks), routerPath(vocab.Cursor, hooks), competingWriter(stateDir, hooks)}
+	return []Finding{trust, cursorRegistration(p, hooks), routerPath(vocab.Cursor, hooks), competingWriter(stateDir, hooks)}
+}
+
+// cursorRegistration is today's cursor-file check, plus the Grok-native file
+// when the binary on PATH is Grok Build. cursor-agent and grok are two names
+// for one binary; a version line that starts with "grok" means the legacy
+// hooks file is not what runs the guards, so a marker only there is not a
+// pass. A version that does not start with "grok" does not read GrokHooks.
+// Neither name on PATH leaves the trust finding unknown, as before, and this
+// check stays on the cursor file alone.
+func cursorRegistration(p Paths, hooks string) Finding {
+	reg := registration(vocab.Cursor, hooks)
+	if !cursorVersionStartsWithGrok() {
+		return reg
+	}
+	raw, err := os.ReadFile(p.GrokHooks) //nolint:gosec // path is operator config or derived from the state dir, never request input
+	if err != nil || !strings.Contains(string(raw), render.Marker) {
+		reg.Status = Fail
+		reg.Detail = "no hookyard entry in " + p.GrokHooks + "; run hookyard install"
+		reg.Fix = "Run hookyard install."
+	}
+	return reg
+}
+
+// cursorVersionStartsWithGrok reports whether the cursor binary on PATH
+// prints a version line that starts with "grok". cursor-agent is tried
+// first, then grok, matching ProcessNames. A missing binary, a failed
+// version command, or any other prefix is false, and the caller does not
+// open the grok hooks file.
+func cursorVersionStartsWithGrok() bool {
+	var bin string
+	found := false
+	for _, name := range vocab.ProcessNames(vocab.Cursor) {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		bin = path
+		found = true
+		break
+	}
+	if !found {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// bin is whichever of cursor-agent or grok LookPath found. The version
+	// line is how doctor tells Grok Build from a legacy cursor CLI.
+	out, _ := exec.CommandContext(ctx, bin, "--version").CombinedOutput() //nolint:gosec // bin is cursor-agent or grok resolved on PATH, run only for --version
+	return strings.HasPrefix(strings.TrimSpace(string(out)), "grok")
+}
+
+// agyFindings reports whether agy will run the hooks install wrote.
+// The binary has to be on PATH before the file is meaningful: without it
+// there is one unknown finding, the same shape as cursor's trust check when
+// cursor-agent is absent, and not a pass. With it, a missing marker fails
+// and the fix is hookyard install. A present marker whose router is
+// executable passes, and the detail says guards are not active: agy pre_tool
+// prints nothing and is not enforced, because a non-JSON stdout and a killed
+// hook both blocked the tool.
+func agyFindings(p Paths) []Finding {
+	if _, err := exec.LookPath("agy"); err != nil {
+		return []Finding{{
+			Engine: vocab.Agy,
+			Check:  "hookyard registered",
+			Status: Unknown,
+			Detail: "no agy on PATH to check for hookyard registration",
+		}}
+	}
+	raw, err := os.ReadFile(p.AgyHooks) //nolint:gosec // path is operator config or derived from the state dir, never request input
+	if err != nil || !strings.Contains(string(raw), render.Marker) {
+		return []Finding{{
+			Engine: vocab.Agy,
+			Check:  "hookyard registered",
+			Status: Fail,
+			Detail: "no hookyard entry in " + p.AgyHooks + "; run hookyard install",
+			Fix:    "Run hookyard install.",
+		}}
+	}
+	router := routerPathIn(vocab.Agy, p.AgyHooks, raw)
+	if router.Status != Pass {
+		return []Finding{{
+			Engine: vocab.Agy,
+			Check:  "hookyard registered",
+			Status: Fail,
+			Detail: router.Detail,
+			Fix:    "Run hookyard install.",
+		}}
+	}
+	return []Finding{{
+		Engine: vocab.Agy,
+		Check:  "hookyard registered",
+		Status: Pass,
+		Detail: "present in " + p.AgyHooks + "; guards are not active",
+	}}
 }
 
 // competingWriter reports a handler hookyard owns that a foreign writer also
@@ -1514,9 +1618,10 @@ func distinctStrings(in []string) []string {
 	return out
 }
 
-// recoverStateDir scans all four engines' config files for --state-dir and
+// recoverStateDir scans the engines' config files for --state-dir and
 // returns the distinct values found, in first-seen order across Claude, then
-// Codex, then Cursor, then Pi.
+// Codex, then Cursor, then the agy hooks file, then the grok hooks file,
+// then Pi.
 //
 // doctor's own state directory otherwise resolves from
 // HOOKYARD_STATE_DIR/XDG_STATE_HOME/$HOME — the same untrusted chain the module
@@ -1545,6 +1650,8 @@ func recoverStateDir(p Paths, claude claudeSources) []string {
 	for _, path := range []string{
 		filepath.Join(p.CodexHome, "config.toml"),
 		filepath.Join(p.CursorHome, "hooks.json"),
+		p.AgyHooks,
+		p.GrokHooks,
 	} {
 		raw, err := os.ReadFile(path) //nolint:gosec // path is operator config or derived from the state dir, never request input
 		if err != nil {

@@ -28,11 +28,14 @@ func generationFinding(t *testing.T, findings []Finding) Finding {
 // real ~/.local/state/hookyard.
 func testPaths(t *testing.T, witness, stateDir string) Paths {
 	t.Helper()
+	hooks := t.TempDir()
 	return Paths{
 		ClaudeConfigDir:   t.TempDir(),
 		CodexHome:         t.TempDir(),
 		CursorHome:        t.TempDir(),
 		PiAgentDir:        t.TempDir(),
+		AgyHooks:          filepath.Join(hooks, "agy-hooks.json"),
+		GrokHooks:         filepath.Join(hooks, "grok-hooks.json"),
 		StateDir:          stateDir,
 		GenerationWitness: witness,
 	}

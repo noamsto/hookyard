@@ -278,15 +278,22 @@ func TestRenderOffADecisionSlotPrintsNothing(t *testing.T) {
 		// Pi and Cursor have a post_tool advisory slot too, so the case that
 		// prints nothing is their no-advice one; the advice cases are in
 		// TestRenderPiAdvisoryOnlyEvents and TestRenderAdvisoryOnlyEvents.
+		// agy post_tool's advice is overwriteResult.
 		advice := "a"
+		wantStdout := ""
+		wantDelivered := false
 		if engine == vocab.Pi || engine == vocab.Cursor {
 			advice = ""
+		}
+		if engine == vocab.Agy {
+			wantStdout = `{"overwriteResult":"a"}`
+			wantDelivered = true
 		}
 		for _, v := range lattice {
 			in := Input{Engine: engine, CanonicalEvent: vocab.PostTool, NativeEvent: native, Verdict: v, Reason: "r", Advice: advice}
 			// Enforced is true only for abstain: any other verdict was computed
 			// and cannot be acted on, which is what the record must show.
-			checkRendered(t, fmt.Sprintf("%s post_tool %s", engine, v), Render(in), "", v == Abstain, false)
+			checkRendered(t, fmt.Sprintf("%s post_tool %s", engine, v), Render(in), wantStdout, v == Abstain, wantDelivered)
 		}
 	}
 }
@@ -482,6 +489,28 @@ func TestRenderAdvisoryOnlyEvents(t *testing.T) {
 			in:       Input{Engine: vocab.Cursor, CanonicalEvent: vocab.PostTool, NativeEvent: "postToolUse", Verdict: Abstain, Advice: "   "},
 			stdout:   `{"additional_context":"   "}`,
 			enforced: true,
+		},
+		{
+			name:     "agy post_tool abstain, no advice",
+			in:       Input{Engine: vocab.Agy, CanonicalEvent: vocab.PostTool, NativeEvent: "PostToolUse", Verdict: Abstain},
+			enforced: true,
+		},
+		{
+			name: "agy post_tool deny with reason only drops the reason silently",
+			in:   Input{Engine: vocab.Agy, CanonicalEvent: vocab.PostTool, NativeEvent: "PostToolUse", Verdict: Deny, Reason: "r"},
+		},
+		{
+			name:      "agy post_tool abstain with advice",
+			in:        Input{Engine: vocab.Agy, CanonicalEvent: vocab.PostTool, NativeEvent: "PostToolUse", Verdict: Abstain, Advice: "a"},
+			stdout:    `{"overwriteResult":"a"}`,
+			enforced:  true,
+			delivered: true,
+		},
+		{
+			name:      "agy post_tool deny with advice renders advice only, unenforced",
+			in:        Input{Engine: vocab.Agy, CanonicalEvent: vocab.PostTool, NativeEvent: "PostToolUse", Verdict: Deny, Reason: "r", Advice: "a"},
+			stdout:    `{"overwriteResult":"a"}`,
+			delivered: true,
 		},
 	}
 
@@ -718,6 +747,168 @@ func TestRenderStopTurnEnd(t *testing.T) {
 	}
 }
 
+// TestRenderAgyPreToolPrintsNothing pins the unenforced branch. The
+// agy-PreToolUse.json notes record three probes: empty stdout left the tool
+// running, non-JSON stdout blocked it, and a killed hook blocked it. A
+// channel that blocks on non-JSON or on a killed hook is not an active
+// guard. Nothing is printed for deny, ask, allow, or abstain — in particular
+// not {"decision":"deny"}, {"decision":"ask"}, or "allow" — and Enforced is
+// false for all four, advice included.
+func TestRenderAgyPreToolPrintsNothing(t *testing.T) {
+	for _, v := range lattice {
+		for _, advice := range []string{"", "a"} {
+			in := Input{
+				Engine: vocab.Agy, CanonicalEvent: vocab.PreTool, NativeEvent: "PreToolUse",
+				Verdict: v, Reason: "r", Advice: advice,
+			}
+			name := fmt.Sprintf("agy pre_tool %s advice=%q", v, advice)
+			checkRendered(t, name, Render(in), "", false, false)
+		}
+	}
+}
+
+// TestRenderAgyTurnEnd walks agy's Stop decision slot. Deny renders
+// {"decision":"continue","reason":...} through renderTurnEnd. Ask and allow
+// print nothing and stay unenforced. Abstain prints nothing and is enforced.
+// StopHookActive (continuationActive true) suppresses the block. A missing
+// or false continuationActive leaves StopHookActive false, so the deny case
+// below still prints.
+func TestRenderAgyTurnEnd(t *testing.T) {
+	native, ok := vocab.NativeEvent(vocab.Agy, vocab.TurnEnd)
+	if !ok {
+		t.Fatal("agy has no native turn_end event")
+	}
+	cases := []struct {
+		name      string
+		verdict   Verdict
+		reason    string
+		advice    string
+		stopHook  bool
+		stdout    string
+		enforced  bool
+		delivered bool
+	}{
+		{name: "deny", verdict: Deny, reason: "r", stdout: `{"decision":"continue","reason":"r"}`, enforced: true},
+		{
+			name: "deny with advice joins reason and advice", verdict: Deny, reason: "r", advice: "adv",
+			stdout: `{"decision":"continue","reason":"r\n\nadv"}`, enforced: true, delivered: true,
+		},
+		{
+			name:    "deny with no reason and no advice falls back to the fixed continuation reason",
+			verdict: Deny, reason: "", advice: "",
+			stdout: `{"decision":"continue","reason":"` + turnEndEmptyDenyReason + `"}`, enforced: true,
+		},
+		{
+			name: "deny with empty reason and advice uses advice alone", verdict: Deny, reason: "", advice: "adv",
+			stdout: `{"decision":"continue","reason":"adv"}`, enforced: true, delivered: true,
+		},
+		{name: "ask prints nothing, unenforced", verdict: Ask, reason: "r"},
+		{name: "allow prints nothing, unenforced", verdict: Allow, reason: "r"},
+		{name: "abstain prints nothing, enforced", verdict: Abstain, reason: "r", enforced: true},
+		{
+			name:    "abstain with advice still delivers nothing: turn_end has no advisory slot",
+			verdict: Abstain, reason: "r", advice: "adv", enforced: true,
+		},
+		{name: "deny + continuationActive prints nothing, unenforced", verdict: Deny, reason: "r", stopHook: true},
+		{name: "abstain + continuationActive stays enforced", verdict: Abstain, reason: "r", stopHook: true, enforced: true},
+	}
+	for _, c := range cases {
+		in := Input{
+			Engine: vocab.Agy, CanonicalEvent: vocab.TurnEnd, NativeEvent: native,
+			Verdict: c.verdict, Reason: c.reason, Advice: c.advice, StopHookActive: c.stopHook,
+		}
+		checkRendered(t, "agy turn_end "+c.name, Render(in), c.stdout, c.enforced, c.delivered)
+	}
+}
+
+// TestRenderGrokPreTool pins Grok-native PreToolUse (native "PreToolUse").
+// deny and ask use decision/reason. Explicit allow prints nothing and is
+// unenforced. Legacy preToolUse stays permission/user_message
+// (TestRenderOnDecisionCapableEvents).
+func TestRenderGrokPreTool(t *testing.T) {
+	cases := []struct {
+		name      string
+		verdict   Verdict
+		reason    string
+		advice    string
+		stdout    string
+		enforced  bool
+		delivered bool
+	}{
+		{name: "deny", verdict: Deny, reason: "r", stdout: `{"decision":"deny","reason":"r"}`, enforced: true},
+		{
+			name: "deny joins reason and advice", verdict: Deny, reason: "r", advice: "a",
+			stdout: `{"decision":"deny","reason":"r\n\na"}`, enforced: true, delivered: true,
+		},
+		{name: "deny with neither reason nor advice", verdict: Deny, stdout: `{"decision":"deny"}`, enforced: true},
+		{name: "ask", verdict: Ask, reason: "r", stdout: `{"decision":"ask","reason":"r"}`, enforced: true},
+		{name: "ask with no reason", verdict: Ask, stdout: `{"decision":"ask"}`, enforced: true},
+		{name: "allow prints nothing, unenforced", verdict: Allow, reason: "r", advice: "a"},
+		{name: "abstain prints nothing, enforced", verdict: Abstain, enforced: true},
+		{name: "abstain with advice is not delivered", verdict: Abstain, advice: "a", enforced: true},
+	}
+	for _, c := range cases {
+		in := Input{
+			Engine: vocab.Cursor, CanonicalEvent: vocab.PreTool, NativeEvent: "PreToolUse",
+			Verdict: c.verdict, Reason: c.reason, Advice: c.advice,
+		}
+		checkRendered(t, "grok PreToolUse "+c.name, Render(in), c.stdout, c.enforced, c.delivered)
+	}
+}
+
+// TestRenderGrokStop walks Grok's native Stop through renderTurnEnd and
+// renderStopBlock: deny is {"decision":"block","reason":...}.
+func TestRenderGrokStop(t *testing.T) {
+	cases := []struct {
+		name      string
+		verdict   Verdict
+		reason    string
+		advice    string
+		stopHook  bool
+		stdout    string
+		enforced  bool
+		delivered bool
+	}{
+		{name: "deny", verdict: Deny, reason: "r", stdout: `{"decision":"block","reason":"r"}`, enforced: true},
+		{
+			name: "deny with advice joins reason and advice", verdict: Deny, reason: "r", advice: "adv",
+			stdout: `{"decision":"block","reason":"r\n\nadv"}`, enforced: true, delivered: true,
+		},
+		{
+			name:    "deny with no reason and no advice falls back to the fixed continuation reason",
+			verdict: Deny,
+			stdout:  `{"decision":"block","reason":"` + turnEndEmptyDenyReason + `"}`, enforced: true,
+		},
+		{name: "ask prints nothing, unenforced", verdict: Ask, reason: "r"},
+		{name: "allow prints nothing, unenforced", verdict: Allow, reason: "r"},
+		{name: "abstain prints nothing, enforced", verdict: Abstain, enforced: true},
+		{name: "deny + stopHookActive prints nothing, unenforced", verdict: Deny, reason: "r", stopHook: true},
+	}
+	for _, c := range cases {
+		in := Input{
+			Engine: vocab.Cursor, CanonicalEvent: vocab.TurnEnd, NativeEvent: "Stop",
+			Verdict: c.verdict, Reason: c.reason, Advice: c.advice, StopHookActive: c.stopHook,
+		}
+		checkRendered(t, "grok Stop "+c.name, Render(in), c.stdout, c.enforced, c.delivered)
+	}
+}
+
+// TestRenderCursorLegacyStopPrintsNothing pins native "stop": a lowercase
+// stop is not Grok's Stop decision slot, so a deny prints nothing.
+func TestRenderCursorLegacyStopPrintsNothing(t *testing.T) {
+	native, ok := vocab.NativeEvent(vocab.Cursor, vocab.TurnEnd)
+	if !ok || native != "stop" {
+		t.Fatalf("cursor turn_end native = %q, %v; want stop", native, ok)
+	}
+	for _, v := range lattice {
+		in := Input{
+			Engine: vocab.Cursor, CanonicalEvent: vocab.TurnEnd, NativeEvent: native,
+			Verdict: v, Reason: "r", Advice: "a",
+		}
+		checkRendered(t, "cursor stop "+string(v), Render(in), "", v == Abstain, false)
+	}
+}
+
 func TestRenderDoesNotRenderPermissionRequest(t *testing.T) {
 	// A confirmed decision channel hookyard deliberately leaves unrendered
 	// (§4): a computed deny arrives here unenforced, and says so.
@@ -727,10 +918,10 @@ func TestRenderDoesNotRenderPermissionRequest(t *testing.T) {
 	}
 }
 
-// TestHasDecisionSlotTurnEnd pins §11.3/D3: pi, Claude Code and Codex all get
-// a decision slot on their native turn_end, Cursor does not, and pi's
-// pre_tool slot is unaffected by the split of Pi out of the shared
-// Claude/Codex case in HasDecisionSlot.
+// TestHasDecisionSlotTurnEnd pins §11.3/D3: pi, Claude Code, Codex, and agy
+// all get a decision slot on their native turn_end. Cursor's native "stop"
+// does not; Grok's native "Stop" does. pi's pre_tool slot is unaffected by
+// the split of Pi out of the shared Claude/Codex case in HasDecisionSlot.
 func TestHasDecisionSlotTurnEnd(t *testing.T) {
 	if !HasDecisionSlot(vocab.Pi, vocab.TurnEnd, "agent_before_settle") {
 		t.Error("HasDecisionSlot(Pi, TurnEnd, agent_before_settle) = false, want true")
@@ -754,6 +945,15 @@ func TestHasDecisionSlotTurnEnd(t *testing.T) {
 	if HasDecisionSlot(vocab.Cursor, vocab.TurnEnd, native) {
 		t.Errorf("HasDecisionSlot(Cursor, TurnEnd, %s) = true, want false", native)
 	}
+	if !HasDecisionSlot(vocab.Cursor, vocab.TurnEnd, "Stop") {
+		t.Error(`HasDecisionSlot(Cursor, TurnEnd, "Stop") = false, want true`)
+	}
+	if !HasDecisionSlot(vocab.Agy, vocab.TurnEnd, "Stop") {
+		t.Error("HasDecisionSlot(Agy, TurnEnd, Stop) = false, want true")
+	}
+	if !HasDecisionSlot(vocab.Agy, vocab.PreTool, "PreToolUse") {
+		t.Error("HasDecisionSlot(Agy, PreTool, PreToolUse) = false, want true")
+	}
 }
 
 // TestHasAdvisorySlotTurnEnd pins that turn_end's decision slot has no
@@ -768,6 +968,9 @@ func TestHasAdvisorySlotTurnEnd(t *testing.T) {
 		if HasAdvisorySlot(engine, vocab.TurnEnd, native) {
 			t.Errorf("HasAdvisorySlot(%s, TurnEnd, %s) = true, want false", engine, native)
 		}
+	}
+	if HasAdvisorySlot(vocab.Cursor, vocab.TurnEnd, "Stop") {
+		t.Error(`HasAdvisorySlot(Cursor, TurnEnd, "Stop") = true, want false`)
 	}
 }
 
@@ -787,7 +990,7 @@ func TestHasGuardSlot(t *testing.T) {
 	if !HasGuardSlot(vocab.ClaudeCode, vocab.PreTool, "PreToolUse") {
 		t.Error("HasGuardSlot(ClaudeCode, PreTool, PreToolUse) = false, want true")
 	}
-	for _, engine := range []vocab.Engine{vocab.ClaudeCode, vocab.Codex} {
+	for _, engine := range []vocab.Engine{vocab.ClaudeCode, vocab.Codex, vocab.Agy} {
 		native, ok := vocab.NativeEvent(engine, vocab.TurnEnd)
 		if !ok {
 			t.Fatalf("%s has no native turn_end event", engine)
@@ -796,6 +999,15 @@ func TestHasGuardSlot(t *testing.T) {
 			t.Errorf("HasGuardSlot(%s, TurnEnd, %s) = true, want false", engine, native)
 		}
 	}
+	if !HasGuardSlot(vocab.Agy, vocab.PreTool, "PreToolUse") {
+		t.Error("HasGuardSlot(Agy, PreTool, PreToolUse) = false, want true")
+	}
+	if HasGuardSlot(vocab.Cursor, vocab.TurnEnd, "Stop") {
+		t.Error(`HasGuardSlot(Cursor, TurnEnd, "Stop") = true, want false`)
+	}
+	if HasGuardSlot(vocab.Cursor, vocab.TurnEnd, "stop") {
+		t.Error(`HasGuardSlot(Cursor, TurnEnd, "stop") = true, want false`)
+	}
 }
 
 func TestCapabilityTable(t *testing.T) {
@@ -803,12 +1015,14 @@ func TestCapabilityTable(t *testing.T) {
 		for _, event := range vocab.CanonicalEvents {
 			native, ok := vocab.NativeEvent(engine, event)
 			if !ok {
-				t.Fatalf("%s has no native %s event", engine, event)
+				// agy has no prompt_submit or pre_compact.
+				continue
 			}
 			want := event == vocab.PreTool
-			// Pi, Claude Code and Codex also have a decision slot on turn_end
-			// (D3, §11.3): a consolidated deny there asks the engine to
-			// continue instead of stopping. Cursor does not.
+			// Pi, Claude Code, Codex, and agy also have a decision slot on
+			// turn_end: a consolidated deny there asks the engine to continue
+			// instead of stopping. Cursor's native event here is "stop", which
+			// stays false. Grok's "Stop" is asserted after the loop.
 			if event == vocab.TurnEnd && engine != vocab.Cursor {
 				want = true
 			}
@@ -833,6 +1047,12 @@ func TestCapabilityTable(t *testing.T) {
 			if engine == vocab.Cursor {
 				wantAdvisory = event == vocab.PreTool || event == vocab.SessionStart || event == vocab.PostTool
 			}
+			// agy: decision on pre_tool and turn_end only; advisory on
+			// pre_tool and post_tool. turn_end's decision does not carry an
+			// advisory slot.
+			if engine == vocab.Agy {
+				wantAdvisory = event == vocab.PreTool || event == vocab.PostTool
+			}
 			if got := HasAdvisorySlot(engine, event, native); got != wantAdvisory {
 				t.Errorf("HasAdvisorySlot(%s, %s) = %v, want %v", engine, event, got, wantAdvisory)
 			}
@@ -847,7 +1067,7 @@ func TestCapabilityTable(t *testing.T) {
 			t.Errorf("HasAdvisorySlot(cursor, %s) = false, want true", native)
 		}
 		// The scoped names are Cursor's alone.
-		for _, engine := range []vocab.Engine{vocab.ClaudeCode, vocab.Codex} {
+		for _, engine := range []vocab.Engine{vocab.ClaudeCode, vocab.Codex, vocab.Agy} {
 			if HasDecisionSlot(engine, "", native) {
 				t.Errorf("HasDecisionSlot(%s, %s) = true, want false", engine, native)
 			}
@@ -863,11 +1083,21 @@ func TestCapabilityTable(t *testing.T) {
 		if HasDecisionSlot(vocab.Codex, "", native) {
 			t.Errorf("HasDecisionSlot(codex, %s) = true, want false", native)
 		}
-		for _, engine := range []vocab.Engine{vocab.ClaudeCode, vocab.Pi, vocab.Cursor} {
+		for _, engine := range []vocab.Engine{vocab.ClaudeCode, vocab.Pi, vocab.Cursor, vocab.Agy} {
 			if HasAdvisorySlot(engine, "", native) {
 				t.Errorf("HasAdvisorySlot(%s, %s) = true, want false", engine, native)
 			}
 		}
+	}
+
+	if HasDecisionSlot(vocab.Cursor, vocab.TurnEnd, "stop") {
+		t.Error(`HasDecisionSlot(Cursor, TurnEnd, "stop") = true, want false`)
+	}
+	if !HasDecisionSlot(vocab.Cursor, vocab.TurnEnd, "Stop") {
+		t.Error(`HasDecisionSlot(Cursor, TurnEnd, "Stop") = false, want true`)
+	}
+	if HasAdvisorySlot(vocab.Cursor, vocab.TurnEnd, "Stop") {
+		t.Error(`HasAdvisorySlot(Cursor, TurnEnd, "Stop") = true, want false`)
 	}
 }
 

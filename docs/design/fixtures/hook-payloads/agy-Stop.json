@@ -1,0 +1,18 @@
+{
+  "artifactDirectoryPath": "<PROBE>",
+  "continuationActive": false,
+  "conversationId": "0b1496c6-e7c9-4a35-9300-01b90ff75fa7",
+  "cwd": "/tmp/tmp.EZGXR8Nipu/work",
+  "error": "",
+  "executionNum": 0,
+  "fullyIdle": true,
+  "hookEventName": "Stop",
+  "lastUserInput": "Reply pong. Run echo pong with run_command.",
+  "modelName": "gemini-4-hydrogen-high",
+  "rootConversationId": "0b1496c6-e7c9-4a35-9300-01b90ff75fa7",
+  "terminationReason": "NO_TOOL_CALL",
+  "transcriptPath": "<PROBE>",
+  "workspacePaths": [
+    "/tmp/tmp.EZGXR8Nipu/work"
+  ]
+}

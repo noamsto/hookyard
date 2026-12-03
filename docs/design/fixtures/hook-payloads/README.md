@@ -31,6 +31,13 @@ each engine's documentation.
 | `claude-Stop.json` | Claude Code 2.1.272 | `Stop` | `last_assistant_message` is `"ok"`; `background_tasks`/`session_crons` are empty |
 | `codex-Stop.json` | Codex 0.156.1 | `Stop` | live capture; `turn_id` and `stop_hook_active` present; `stop_hook_active` is false (observe hook, no continuation) |
 | `claude-SessionEnd.json` | Claude Code 2.1.272 | `SessionEnd` | `reason` is `"other"` |
+| `agy-SessionStart.json` | agy 1.5.22 | `SessionStart` |  |
+| `agy-PreToolUse.json` | agy 1.5.22 | `PreToolUse` | `toolCall.name` is `run_command`; empty stdout: ran was created; non-JSON stdout: ran was not created; killed hook: ran was not created |
+| `agy-PostToolUse.json` | agy 1.5.22 | `PostToolUse` | `toolCall.name` is `run_command` |
+| `agy-PreInvocation.json` | agy 1.5.22 | `PreInvocation` | fired 7 times on the capture turn |
+| `agy-PostInvocation.json` | agy 1.5.22 | `PostInvocation` |  |
+| `agy-Stop.json` | agy 1.5.22 | `Stop` |  |
+| `grok-PreToolUse.json` | grok 2.0.9 | `PreToolUse` | native project `.grok/hooks` PreToolUse handler, matcher Bash; not a cursor-native row; `toolName` is `run_terminal_command` |
 
 `pi-agent_settled.json` is captured from a real `pi -p` run, but its
 `argv` shape is the same as the other seven (the wrapper's own flags plus the

@@ -69,8 +69,10 @@ func TestRunInstallLeavesTheTableBehindWhenAnEngineWriterFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
-	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false)
+	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false)
 	if err == nil {
 		t.Fatal("want an error from the unwritable cursor target, got nil")
 	}
@@ -95,8 +97,10 @@ func TestRunInstallTightensAPreexistingStateDir(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
-	if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false); err != nil {
+	if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -116,8 +120,10 @@ func TestRunInstallCreatesRouterSymlinkAtStateDir(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
-	if err := runInstall(io.Discard, manifestPaths{manifestPath}, "", stateDir, codex, cursor, pi, false); err != nil {
+	if err := runInstall(io.Discard, manifestPaths{manifestPath}, "", stateDir, codex, cursor, agy, grok, pi, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -157,6 +163,8 @@ func TestRunInstallRepointsAnExistingRouterSymlinkAtomically(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
 	link := filepath.Join(stateDir, "bin", "hookyard")
 	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
@@ -166,7 +174,7 @@ func TestRunInstallRepointsAnExistingRouterSymlinkAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := runInstall(io.Discard, manifestPaths{manifestPath}, "", stateDir, codex, cursor, pi, false); err != nil {
+	if err := runInstall(io.Discard, manifestPaths{manifestPath}, "", stateDir, codex, cursor, agy, grok, pi, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -192,11 +200,13 @@ func TestRunInstallRouterSymlinkIsIdempotent(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
-	if err := runInstall(io.Discard, manifestPaths{manifestPath}, "", stateDir, codex, cursor, pi, false); err != nil {
+	if err := runInstall(io.Discard, manifestPaths{manifestPath}, "", stateDir, codex, cursor, agy, grok, pi, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := runInstall(io.Discard, manifestPaths{manifestPath}, "", stateDir, codex, cursor, pi, false); err != nil {
+	if err := runInstall(io.Discard, manifestPaths{manifestPath}, "", stateDir, codex, cursor, agy, grok, pi, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -224,8 +234,10 @@ func TestRunInstallExplicitRouterPathManagesNoLink(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
-	if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false); err != nil {
+	if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -246,9 +258,11 @@ func TestRunInstallExplicitRouterPathEqualToComputedLinkManagesIt(t *testing.T) 
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 	link := filepath.Join(stateDir, "bin", "hookyard")
 
-	if err := runInstall(io.Discard, manifestPaths{manifestPath}, link, stateDir, codex, cursor, pi, false); err != nil {
+	if err := runInstall(io.Discard, manifestPaths{manifestPath}, link, stateDir, codex, cursor, agy, grok, pi, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -287,6 +301,7 @@ func TestRunInstallRejectsShellUnsafePaths(t *testing.T) {
 
 			err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath+bad, stateDir,
 				filepath.Join(dir, "config.toml"), filepath.Join(dir, "hooks.json"),
+				filepath.Join(dir, "agy-hooks.json"), filepath.Join(dir, "grok-hooks.json"),
 				[]string{filepath.Join(dir, "pi-settings.json")}, false)
 			if err == nil {
 				t.Fatal("want an error, got nil")
@@ -306,6 +321,7 @@ func TestRunInstallRejectsShellUnsafePaths(t *testing.T) {
 
 			err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir,
 				filepath.Join(dir, "config.toml"), filepath.Join(dir, "hooks.json"),
+				filepath.Join(dir, "agy-hooks.json"), filepath.Join(dir, "grok-hooks.json"),
 				[]string{filepath.Join(dir, "pi-settings.json")}, false)
 			if err == nil {
 				t.Fatal("want an error, got nil")
@@ -329,8 +345,10 @@ func TestRunInstallDryRunWritesNothing(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
-	if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, true); err != nil {
+	if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -357,9 +375,11 @@ func TestRunInstallDryRunListsAllEightClaudeCodeNativesRegardlessOfHandlers(t *t
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
 	var buf bytes.Buffer
-	if err := runInstall(&buf, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, true); err != nil {
+	if err := runInstall(&buf, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -384,9 +404,11 @@ func TestRunInstallReportsCatalogCountAndZeroClaudeCodeHandlers(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
 	var buf bytes.Buffer
-	if err := runInstall(&buf, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false); err != nil {
+	if err := runInstall(&buf, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -409,9 +431,11 @@ func TestRunInstallReportsNonzeroClaudeCodeHandlerCount(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
 	var buf bytes.Buffer
-	if err := runInstall(&buf, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false); err != nil {
+	if err := runInstall(&buf, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -447,8 +471,10 @@ func TestRunInstallRefusesASymlinkedDestinationBeforeWritingAnything(t *testing.
 	codex := symlinkedDestination(t, dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
-	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false)
+	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false)
 	if err == nil {
 		t.Fatal("want a refusal for the symlinked destination, got nil")
 	}
@@ -488,6 +514,8 @@ func TestRunInstallRefusesASymlinkedPiBridgeBeforeWritingAnything(t *testing.T) 
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
 	bridge := render.PiBridgePath(pi[0])
 	if err := os.MkdirAll(filepath.Dir(bridge), 0o755); err != nil {
@@ -501,7 +529,7 @@ func TestRunInstallRefusesASymlinkedPiBridgeBeforeWritingAnything(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false)
+	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false)
 	if err == nil {
 		t.Fatal("want a refusal for the symlinked bridge, got nil")
 	}
@@ -544,6 +572,8 @@ func TestRunInstallRefusesASymlinkedPiBinDirectoryBeforeWritingAnything(t *testi
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
 	bridge := render.PiBridgePath(pi[0])
 	elsewhere := filepath.Join(dir, "owned-by-something-else")
@@ -554,7 +584,7 @@ func TestRunInstallRefusesASymlinkedPiBinDirectoryBeforeWritingAnything(t *testi
 		t.Fatal(err)
 	}
 
-	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false)
+	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false)
 	if err == nil {
 		t.Fatal("want a refusal for the symlinked bin/, got nil")
 	}
@@ -587,7 +617,8 @@ func TestRunInstallDryRunSucceedsAgainstASymlinkedDestination(t *testing.T) {
 	codex := symlinkedDestination(t, dir, "config.toml")
 
 	if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex,
-		filepath.Join(dir, "hooks.json"), []string{filepath.Join(dir, "pi-settings.json")}, true); err != nil {
+		filepath.Join(dir, "hooks.json"), filepath.Join(dir, "agy-hooks.json"), filepath.Join(dir, "grok-hooks.json"),
+		[]string{filepath.Join(dir, "pi-settings.json")}, true); err != nil {
 		t.Fatalf("want --dry-run to survive a symlinked destination, got %v", err)
 	}
 	if _, err := os.Stat(stateDir); !os.IsNotExist(err) {
@@ -616,11 +647,13 @@ func writeAllEnginesManifest(t *testing.T, dir string) string {
 
 // install() (not runInstall) is what §-test-safety above is about: it builds
 // its target flags' defaults from the real home directory before parsing, so
-// every call here must pass all four target flags plus --router-path. Missing
-// --pi-settings is the expensive one: the default resolves under the
+// every call here must pass every target flag plus --router-path. An omitted
+// flag is the real-home default. Missing --pi-settings resolves under the
 // developer's real ~/.pi/agent, where this test would rewrite settings.json and
 // then, on the --allow-empty pass, delete a bridge it does not own — and fail
-// outright where home-manager makes that file a store link.
+// outright where home-manager makes that file a store link. Missing
+// --agy-hooks or --grok-hooks writes ~/.gemini/config/hooks.json or
+// ~/.grok/hooks/hookyard.json.
 //
 // Claude Code is not among the configs checked here: install never writes
 // settings.json, so a manifest naming claude-code has nothing here to
@@ -632,6 +665,8 @@ func TestInstallAllowEmptyStripsHookyardRowsFromEveryConfig(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
 	if err := os.WriteFile(codex, []byte("[mcp_servers.context7]\ncommand = \"context7-mcp\"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -648,6 +683,8 @@ func TestInstallAllowEmptyStripsHookyardRowsFromEveryConfig(t *testing.T) {
 		"--state-dir", stateDir,
 		"--codex-config", codex,
 		"--cursor-hooks", cursor,
+		"--agy-hooks", agy,
+		"--grok-hooks", grok,
 		"--pi-settings", pi[0],
 	}
 
@@ -716,6 +753,8 @@ func TestInstallWithoutManifestOrAllowEmptyStillErrors(t *testing.T) {
 		"--state-dir", stateDir,
 		"--codex-config", filepath.Join(dir, "config.toml"),
 		"--cursor-hooks", filepath.Join(dir, "hooks.json"),
+		"--agy-hooks", filepath.Join(dir, "agy-hooks.json"),
+		"--grok-hooks", filepath.Join(dir, "grok-hooks.json"),
 		"--pi-settings", filepath.Join(dir, "pi-settings.json"),
 	})
 	if err == nil {
@@ -736,9 +775,11 @@ func TestRunInstallWithoutPiOnPATHStillEmitsADetectablePiVersion(t *testing.T) {
 	dir := t.TempDir()
 	manifestPath := writeAllEnginesManifest(t, dir)
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 	if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, filepath.Join(dir, "state"),
 		filepath.Join(dir, "config.toml"), filepath.Join(dir, "hooks.json"),
-		pi, false); err != nil {
+		agy, grok, pi, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -788,8 +829,10 @@ func TestInstallReceiptCompleteOnSuccess(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
-	if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false); err != nil {
+	if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -815,6 +858,12 @@ func TestInstallReceiptCompleteOnSuccess(t *testing.T) {
 	if receipt.CursorHooks != cursor {
 		t.Errorf("CursorHooks = %q, want %q", receipt.CursorHooks, cursor)
 	}
+	if receipt.AgyHooks != agy {
+		t.Errorf("AgyHooks = %q, want %q", receipt.AgyHooks, agy)
+	}
+	if receipt.GrokHooks != grok {
+		t.Errorf("GrokHooks = %q, want %q", receipt.GrokHooks, grok)
+	}
 	if !slices.Equal(receipt.PiSettings, pi) {
 		t.Errorf("PiSettings = %q, want %q", receipt.PiSettings, pi)
 	}
@@ -839,8 +888,10 @@ func TestInstallReceiptIncompleteOnExecStat(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
-	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false)
+	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false)
 	if err == nil {
 		t.Fatal("want an error from the unexecutable exec, got nil")
 	}
@@ -871,8 +922,10 @@ func TestInstallReceiptIncompleteAfterTableWrite(t *testing.T) {
 	}
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
-	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false)
+	err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false)
 	if err == nil {
 		t.Fatal("want an error from the unparsable codex config, got nil")
 	}
@@ -898,7 +951,9 @@ func TestInstallDryRunWritesNoReceipt(t *testing.T) {
 	stateDir := filepath.Join(dir, "state")
 
 	if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir,
-		filepath.Join(dir, "config.toml"), filepath.Join(dir, "hooks.json"), []string{filepath.Join(dir, "pi-settings.json")}, true); err != nil {
+		filepath.Join(dir, "config.toml"), filepath.Join(dir, "hooks.json"),
+		filepath.Join(dir, "agy-hooks.json"), filepath.Join(dir, "grok-hooks.json"),
+		[]string{filepath.Join(dir, "pi-settings.json")}, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -917,9 +972,11 @@ func TestInstallIdempotentRerun(t *testing.T) {
 	codex := filepath.Join(dir, "config.toml")
 	cursor := filepath.Join(dir, "hooks.json")
 	pi := []string{filepath.Join(dir, "pi-settings.json")}
+	agy := filepath.Join(dir, "agy-hooks.json")
+	grok := filepath.Join(dir, "grok-hooks.json")
 
 	for i := range 2 {
-		if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, pi, false); err != nil {
+		if err := runInstall(io.Discard, manifestPaths{manifestPath}, testRouterPath, stateDir, codex, cursor, agy, grok, pi, false); err != nil {
 			t.Fatalf("run %d: %v", i, err)
 		}
 		receipt, err := installstate.ReadReceipt(stateDir)

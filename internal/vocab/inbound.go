@@ -54,12 +54,66 @@ func InboundTool(engine Engine, native string) string {
 	return native
 }
 
+// grokInboundTools maps Grok-native tool names onto hookyard's vocabulary.
+// NativeMatcher does not read it: cursor's outbound column still emits
+// Shell, Read, Write, and Grep. run_terminal_command is the name in
+// grok-PreToolUse.json. StrReplace, EditNotebook, write, and hashline_edit
+// are guide names with no capture yet; they still map to Write. The legacy
+// cursor names stay so a Grok-native payload that spells the old tool still
+// normalizes.
+var grokInboundTools = map[string]string{
+	"run_terminal_command": "Bash",
+	"read_file":            "Read",
+	"search_replace":       "Write",
+	"StrReplace":           "Write",
+	"EditNotebook":         "Write",
+	"write":                "Write",
+	"hashline_edit":        "Write",
+	"grep":                 "Grep",
+	"list_dir":             "Glob",
+	"Shell":                "Bash",
+	"Read":                 "Read",
+	"Write":                "Write",
+	"Grep":                 "Grep",
+}
+
+// agyInboundTools maps agy tool names onto hookyard's vocabulary.
+// NativeMatcher does not read it: Write still emits write_file alone, and
+// edit_file is inbound-only. run_command is the name in agy-PreToolUse.json.
+var agyInboundTools = map[string]string{
+	"run_command": "Bash",
+	"read_file":   "Read",
+	"write_file":  "Write",
+	"edit_file":   "Write",
+}
+
+// GrokInboundTool resolves a Grok-native tool name to hookyard's normalized
+// vocabulary. A name with no alias passes through unchanged.
+func GrokInboundTool(native string) string {
+	return inboundAlias(grokInboundTools, native)
+}
+
+// AgyInboundTool resolves an agy tool name to hookyard's normalized
+// vocabulary. A name with no alias passes through unchanged.
+func AgyInboundTool(native string) string {
+	return inboundAlias(agyInboundTools, native)
+}
+
+func inboundAlias(table map[string]string, native string) string {
+	if normalized, ok := table[native]; ok {
+		return normalized
+	}
+	return native
+}
+
 // inboundEvents maps (engine, native payload spelling) -> canonical event
 // name. It is keyed by engine rather than flat because the same canonical
 // concept is spelled differently by different engines in ways that collide
 // case-insensitively: Cursor's preToolUse and Claude Code's PreToolUse differ
-// only in case, and a flat map would canonicalize a Cursor payload spelled
-// Claude Code's way (or vice versa) instead of rejecting it.
+// only in case. Cursor's column now carries both, because Grok-native
+// payloads on that engine use PascalCase (grok-PreToolUse.json) while legacy
+// cursor payloads stay camelCase (cursor-preToolUse.json). A flat map would
+// still canonicalize Pi's tool_call as if it were another engine's event.
 //
 // This table is deliberately NOT nativeEvents inverted. Codex uses three
 // different spellings for three different surfaces: [[hooks.X]] config block
@@ -92,11 +146,17 @@ var inboundEvents = map[Engine]map[string]string{
 	},
 	Cursor: {
 		"sessionStart":       SessionStart, // assumed
+		"SessionStart":       SessionStart, // assumed: Grok-native PascalCase
 		"beforeSubmitPrompt": PromptSubmit, // assumed
+		"UserPromptSubmit":   PromptSubmit, // assumed: Grok-native PascalCase
 		"preToolUse":         PreTool,      // observed: cursor-preToolUse.json
+		"PreToolUse":         PreTool,      // observed: grok-PreToolUse.json
 		"postToolUse":        PostTool,     // observed: cursor-postToolUse.json
+		"PostToolUse":        PostTool,     // assumed: Grok-native PascalCase
 		"preCompact":         PreCompact,   // assumed
+		"PreCompact":         PreCompact,   // assumed: Grok-native PascalCase
 		"stop":               TurnEnd,      // assumed
+		"Stop":               TurnEnd,      // assumed: Grok-native PascalCase
 	},
 	// Pi's payload spelling is nativeEvents' Pi column verbatim, because
 	// hookyard authors both — unlike Codex, there is no second surface to
@@ -112,6 +172,15 @@ var inboundEvents = map[Engine]map[string]string{
 		// inbound turn_end payload decodes with canonical_event: "" — the same
 		// posture as session_shutdown, which also has no canonical mapping.
 		"agent_before_settle": TurnEnd, // observed: pi-agent_before_settle.json
+	},
+	// agy's payload spelling is its config spelling. PreInvocation and
+	// PostInvocation are not here: agy-PreInvocation.json is one model call,
+	// not prompt_submit, and agy has no compact event.
+	Agy: {
+		"SessionStart": SessionStart, // observed: agy-SessionStart.json
+		"PreToolUse":   PreTool,      // observed: agy-PreToolUse.json
+		"PostToolUse":  PostTool,     // observed: agy-PostToolUse.json
+		"Stop":         TurnEnd,      // observed: agy-Stop.json
 	},
 }
 

@@ -251,3 +251,46 @@ func TestBuildPlanRoutesSessionEndToItsOwnEngine(t *testing.T) {
 		})
 	}
 }
+
+// edit_file stays out of the plan. NativeMatcher emits write_file alone;
+// WriteAgy appends edit_file when it renders the group.
+func TestBuildPlanRendersAgyMatchersWithoutEditFile(t *testing.T) {
+	t.Run("bash and write", func(t *testing.T) {
+		handlers := []manifest.Handler{{
+			ID:      "a",
+			Events:  []string{vocab.PreTool},
+			Engines: []string{"agy"},
+			Match:   []string{"Bash", "Write"},
+		}}
+		plan, err := BuildPlan(handlers, routerPath, stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan[vocab.Agy]) != 1 {
+			t.Fatalf("want 1 agy entry, got %+v", plan[vocab.Agy])
+		}
+		if got := plan[vocab.Agy][0].Matcher; got != "run_command|write_file" {
+			t.Errorf("want run_command|write_file, got %q", got)
+		}
+		if plan[vocab.Agy][0].Event != "PreToolUse" {
+			t.Errorf("want PreToolUse, got %q", plan[vocab.Agy][0].Event)
+		}
+	})
+	t.Run("every tool stays empty", func(t *testing.T) {
+		handlers := []manifest.Handler{{
+			ID:      "a",
+			Events:  []string{vocab.PreTool},
+			Engines: []string{"agy"},
+		}}
+		plan, err := BuildPlan(handlers, routerPath, stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan[vocab.Agy]) != 1 {
+			t.Fatalf("want 1 agy entry, got %+v", plan[vocab.Agy])
+		}
+		if got := plan[vocab.Agy][0].Matcher; got != "" {
+			t.Errorf("want an empty matcher, got %q", got)
+		}
+	})
+}

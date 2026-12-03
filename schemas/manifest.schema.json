@@ -33,7 +33,7 @@
         "engines": {
           "type": "array",
           "minItems": 1,
-          "items": { "enum": ["claude-code", "codex", "cursor", "pi"] }
+          "items": { "enum": ["claude-code", "codex", "cursor", "pi", "agy"] }
         },
         "match": {
           "type": "array",

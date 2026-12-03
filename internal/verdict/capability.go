@@ -66,6 +66,15 @@ var cursorAdvisoryOnlyEvents = map[string]bool{
 // the engine after any Stop hook's block and shared by every Stop hook the
 // engine runs that turn — Codex has no engine-side cap at all, and Claude
 // Code only a warn-and-override backstop (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).
+//
+// agy 1.5.22's pre_tool and turn_end are decision slots too. pre_tool is
+// rendered unenforced (renderAgyPreTool): the agy-PreToolUse.json notes
+// record that non-JSON stdout and a killed hook both blocked the tool, and
+// there is no captured no-opinion decision to print instead. turn_end deny
+// renders decision:continue. Cursor's legacy turn_end, native "stop", stays
+// out of this set. Grok's native "Stop" is in it and renders the same
+// decision:block shape as Claude Code and Codex. PreToolUse and preToolUse
+// both arrive as canonical pre_tool, so that spelling split is renderCursor's.
 func HasDecisionSlot(engine vocab.Engine, canonicalEvent, nativeEvent string) bool {
 	switch engine {
 	case vocab.ClaudeCode, vocab.Codex:
@@ -73,7 +82,11 @@ func HasDecisionSlot(engine vocab.Engine, canonicalEvent, nativeEvent string) bo
 	case vocab.Pi:
 		return canonicalEvent == vocab.PreTool || canonicalEvent == vocab.TurnEnd
 	case vocab.Cursor:
-		return canonicalEvent == vocab.PreTool || cursorScopedDecisionEvents[nativeEvent]
+		return canonicalEvent == vocab.PreTool ||
+			(canonicalEvent == vocab.TurnEnd && nativeEvent == "Stop") ||
+			cursorScopedDecisionEvents[nativeEvent]
+	case vocab.Agy:
+		return canonicalEvent == vocab.PreTool || canonicalEvent == vocab.TurnEnd
 	}
 	return false
 }
@@ -108,6 +121,12 @@ func HasGuardSlot(engine vocab.Engine, canonicalEvent, nativeEvent string) bool 
 // post_tool carry it standalone in a top-level additional_context, per
 // cursor.com/docs/agent/hooks and the cursor-agent 2026.10.01 bundle's hook
 // output validator (docs/design/fixtures/cursor-advisory/, not live-probed).
+// Grok-native PreToolUse puts that advice in reason beside decision instead
+// of user_message. Native Stop is a decision slot and not an advisory slot:
+// the Cursor arm below excludes turn_end, so a Stop decision does not
+// inherit one. agy's advisory set is pre_tool (the deny reason) and post_tool
+// (overwriteResult). pre_tool's decision is rendered unenforced, so that
+// advice is not printed; post_tool still emits overwriteResult.
 // Pi's set is wider than its decision set: on pre_tool, advice rides the
 // block reason on a deny, and a standalone advisory is appended to that
 // call's own tool result, which the model reads in the next request beside
@@ -117,22 +136,27 @@ func HasGuardSlot(engine vocab.Engine, canonicalEvent, nativeEvent string) bool 
 // before the agent starts) and on post_tool (appended to the tool result),
 // neither of which can carry a decision. On turn_end, a deny's advice does
 // reach Codex, joined into the block reason Codex uses as its continuation
-// prompt (§11.3). turn_end itself has a decision slot on pi, Claude Code and
-// Codex (above) but no advisory slot on any engine here — Claude Code's Stop
-// has no additionalContext either, and a standalone (non-deny) verdict on
-// turn_end is never delivered; a deny's advice rides its block reason instead.
+// prompt (§11.3). turn_end itself has a decision slot on pi, Claude Code,
+// Codex, agy, and Grok's native Stop (above) but no advisory slot on any
+// engine here — Claude Code's Stop has no additionalContext, agy's Stop has
+// none either, and a standalone (non-deny) verdict on turn_end is never
+// delivered; a deny's advice rides its block reason instead (continue on agy,
+// block on the Stop engines).
 func HasAdvisorySlot(engine vocab.Engine, canonicalEvent, nativeEvent string) bool {
 	switch engine {
 	case vocab.ClaudeCode:
 		return canonicalEvent == vocab.PreTool || canonicalEvent == vocab.SessionStart || canonicalEvent == vocab.PostTool
 	case vocab.Cursor:
-		return HasDecisionSlot(engine, canonicalEvent, nativeEvent) || cursorAdvisoryOnlyEvents[canonicalEvent]
+		return (canonicalEvent != vocab.TurnEnd && HasDecisionSlot(engine, canonicalEvent, nativeEvent)) ||
+			cursorAdvisoryOnlyEvents[canonicalEvent]
 	case vocab.Pi:
 		return canonicalEvent == vocab.PreTool || canonicalEvent == vocab.SessionStart || canonicalEvent == vocab.PostTool
 	case vocab.Codex:
 		return canonicalEvent == vocab.SessionStart || canonicalEvent == vocab.PromptSubmit ||
 			canonicalEvent == vocab.PreTool || canonicalEvent == vocab.PostTool ||
 			codexScopedAdvisoryEvents[nativeEvent]
+	case vocab.Agy:
+		return canonicalEvent == vocab.PreTool || canonicalEvent == vocab.PostTool
 	}
 	return false
 }

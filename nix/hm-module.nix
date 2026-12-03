@@ -99,6 +99,8 @@
       "--state-dir ${lib.escapeShellArg cfg.stateDir}"
       "--codex-config ${lib.escapeShellArg cfg.codexConfig}"
       "--cursor-hooks ${lib.escapeShellArg cfg.cursorHooks}"
+      "--agy-hooks ${lib.escapeShellArg cfg.agyHooks}"
+      "--grok-hooks ${lib.escapeShellArg cfg.grokHooks}"
       (lib.concatMapStringsSep " " (p: "--pi-settings ${lib.escapeShellArg p}") cfg.piSettings)
     ]
   );
@@ -174,7 +176,7 @@ in {
       description = "Directory the router reads its handler table from and writes records to.";
     };
 
-    # These three exist for two reasons. First, determinism: without them
+    # These five exist for two reasons. First, determinism: without them
     # `install` would resolve its targets from CLAUDE_CONFIG_DIR/CODEX_HOME/
     # $HOME in the activation environment — the same environment this module
     # already refuses to trust for `jq` above — and a correct registration
@@ -194,6 +196,18 @@ in {
       description = "Cursor hooks.json to render hookyard's registration into.";
     };
 
+    agyHooks = lib.mkOption {
+      type = lib.types.str;
+      default = "${config.home.homeDirectory}/.gemini/config/hooks.json";
+      description = "agy hooks.json to render hookyard's registration into.";
+    };
+
+    grokHooks = lib.mkOption {
+      type = lib.types.str;
+      default = "${config.home.homeDirectory}/.grok/hooks/hookyard.json";
+      description = "Grok-native hooks file to render hookyard's registration into.";
+    };
+
     piSettings = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = ["${config.home.homeDirectory}/.pi/agent/settings.json"];
@@ -209,8 +223,9 @@ in {
     # Claude never gets a `claudeSettings`-shaped destination string:
     # hookyard cannot write settings.json for Claude Code by construction, so
     # there is nothing here for an operator to point at a real file the way
-    # codexConfig/cursorHooks/piSettings do. What Claude gets instead is a
-    # store path the consumer's own Nix wires in as the `--settings` overlay.
+    # codexConfig/cursorHooks/agyHooks/grokHooks/piSettings do. What Claude
+    # gets instead is a store path the consumer's own Nix wires in as the
+    # `--settings` overlay.
     claudeHooks = lib.mkOption {
       type = lib.types.package;
       readOnly = true;
@@ -361,12 +376,12 @@ in {
       # This whole block is `mkIf cfg.enable`, so turning hookyard off leaves
       # no witness and `doctor` reports Unknown rather than a false Fail.
       xdg.configFile."hookyard/generation.json".text = builtins.toJSON {
-        schema = 2;
+        schema = 3;
         manifests = validatedManifestPaths;
         # `inherit` keeps the attribute names, which is what matters here:
         # every one of them is a JSON key installstate.Identity decodes.
         inherit routerPath;
-        inherit (cfg) stateDir codexConfig cursorHooks piSettings;
+        inherit (cfg) stateDir codexConfig cursorHooks agyHooks grokHooks piSettings;
         hookyard = "${cfg.package}/bin/hookyard";
       };
     })

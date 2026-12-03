@@ -28,6 +28,8 @@ func TestEngineForProcessTable(t *testing.T) {
 	}{
 		{"claude", ClaudeCode, true},
 		{"cursor-agent", Cursor, true},
+		{"grok", Cursor, true},
+		{"agy", Agy, true},
 		{"node", Pi, true},
 		{"bash", "", false},
 		{"", "", false},

@@ -41,8 +41,10 @@ func Build(engine vocab.Engine, opts Options) error {
 		return claudeCode(opts)
 	case vocab.Pi:
 		return pi(opts)
+	case vocab.Agy:
+		return agy(opts)
 	default:
-		return fmt.Errorf("hookyard build does not support %s yet; only %s and %s are implemented", engine, vocab.ClaudeCode, vocab.Pi)
+		return fmt.Errorf("hookyard build does not support %s yet; only %s, %s, and %s are implemented", engine, vocab.ClaudeCode, vocab.Pi, vocab.Agy)
 	}
 }
 
@@ -167,6 +169,152 @@ func claudeCode(opts Options) error {
 		return err
 	}
 	if writePluginJSON {
+		if err := atomicfile.Write(pluginJSONPath, pluginJSON, 0o644); err != nil {
+			return err
+		}
+	}
+	if err := atomicfile.Write(launcherPath, launcher, 0o755); err != nil {
+		return err
+	}
+	return atomicfile.Write(binaryPath, binary, 0o755)
+}
+
+// agyPluginMarkers are the files that make a directory an agy plugin. Build
+// writes plugin.json only when none of them exist.
+var agyPluginMarkers = []string{
+	"plugin.json",
+	filepath.Join(".antigravity-plugin", "plugin.json"),
+	filepath.Join(".gemini-plugin", "plugin.json"),
+}
+
+// agy writes the agy build plugin. hooks.json sits at the plugin root, next
+// to the launcher and bundled binary under bin/. The baked table is
+// manifest.PluginTablePath, the path route reads for --plugin-root. A native
+// marker that already exists is left in place; otherwise --name is required
+// and plugin.json is created.
+func agy(opts Options) error {
+	// Checked up front, before any manifest or handler work, because the
+	// error naming --out should be the first thing an author sees for a
+	// typo'd path rather than surfacing as a confusing exec-resolution
+	// failure further down.
+	info, err := os.Stat(opts.Out)
+	if err != nil {
+		return fmt.Errorf("--out %s: %w", opts.Out, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("--out %s: not a directory", opts.Out)
+	}
+	out, err := filepath.Abs(opts.Out)
+	if err != nil {
+		return err
+	}
+
+	var manifests []*manifest.Manifest
+	for _, path := range opts.Manifests {
+		m, err := manifest.LoadPlugin(path)
+		if err != nil {
+			return err
+		}
+		manifests = append(manifests, m)
+	}
+	// Commands render only through PiPluginBridge into pi.registerCommand;
+	// accepting them here would silently drop them from this engine's
+	// build rather than telling the author they picked the wrong engine.
+	for _, m := range manifests {
+		if len(m.Commands) > 0 {
+			return fmt.Errorf("%s: commands are supported only for %s, not %s", m.Source, vocab.Pi, vocab.Agy)
+		}
+	}
+	merged, err := manifest.Merge(manifests)
+	if err != nil {
+		return err
+	}
+
+	var handlers []manifest.Handler
+	for _, h := range merged {
+		if slices.Contains(h.Engines, string(vocab.Agy)) {
+			handlers = append(handlers, h)
+		}
+	}
+	if len(handlers) == 0 {
+		return fmt.Errorf("no handler in the manifests claims agy")
+	}
+
+	if err := manifest.CheckPluginExecs(out, handlers); err != nil {
+		return err
+	}
+
+	entries, err := render.AgyPlan(handlers)
+	if err != nil {
+		return err
+	}
+
+	hooksPath := filepath.Join(out, "hooks.json")
+	tablePath := filepath.Join(out, manifest.PluginTablePath)
+	launcherPath := filepath.Join(out, render.PluginLauncher)
+	binaryPath := filepath.Join(out, "bin", fmt.Sprintf("hookyard-%s-%s", runtime.GOOS, runtime.GOARCH))
+	pluginJSONPath := filepath.Join(out, "plugin.json")
+
+	// hooks.json and plugin.json live in --out itself. checkGeneratedDirs
+	// refuses a symlink at a parent hookyard creates; --out is the caller's
+	// directory, so only bin/ and hookyard/ are checked.
+	if err := checkGeneratedDirs(out, tablePath, launcherPath, binaryPath); err != nil {
+		return err
+	}
+
+	markerExists := false
+	for _, rel := range agyPluginMarkers {
+		_, err := os.Lstat(filepath.Join(out, rel))
+		if err == nil {
+			markerExists = true
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+
+	// Everything below is read/validation, completed before the first write
+	// so a failure here never leaves a partial build on disk.
+	var pluginJSON []byte
+	if !markerExists {
+		if opts.Name == "" {
+			return fmt.Errorf("--name is required when plugin.json, .antigravity-plugin/plugin.json, and .gemini-plugin/plugin.json do not exist")
+		}
+		pluginJSON, err = json.Marshal(struct {
+			Name string `json:"name"`
+		}{Name: opts.Name})
+		if err != nil {
+			return err
+		}
+		pluginJSON = append(pluginJSON, '\n')
+	}
+
+	destinations := []render.Destination{
+		{Flag: "--out", Path: hooksPath},
+		{Flag: "--out", Path: tablePath},
+		{Flag: "--out", Path: launcherPath},
+		{Flag: "--out", Path: binaryPath},
+	}
+	if !markerExists {
+		destinations = append(destinations, render.Destination{Flag: "--out", Path: pluginJSONPath})
+	}
+	if err := render.CheckDestinations(destinations...); err != nil {
+		return err
+	}
+
+	binary, err := os.ReadFile(opts.Binary)
+	if err != nil {
+		return err
+	}
+
+	if err := render.WriteAgy(hooksPath, entries); err != nil {
+		return err
+	}
+	if err := manifest.WritePluginTable(tablePath, handlers); err != nil {
+		return err
+	}
+	if !markerExists {
 		if err := atomicfile.Write(pluginJSONPath, pluginJSON, 0o644); err != nil {
 			return err
 		}

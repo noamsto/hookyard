@@ -300,10 +300,11 @@ func validatePluginRelativeExec(where, exec string) error {
 // before_agent_start is absent from PiCatalog, so it fails
 // the same catalog rule every other out-of-catalog event does, rather than a
 // bespoke check with its own message. Claude Code and pi are the only
-// engines with a catalog here: Codex and Cursor have none, so
-// vocab.NativeEvent resolves codex:X or cursor:X for any eventPattern-shaped
-// X against that engine's own scope, and validateCoverage's nil return for
-// it is not coverage of a catalog that does not exist.
+// engines with a catalog here: Codex, Cursor, and agy have none, so
+// vocab.NativeEvent resolves codex:X, cursor:X, or agy:X for any
+// eventPattern-shaped X against that engine's own scope, and
+// validateCoverage's nil return for it is not coverage of a catalog that
+// does not exist.
 //
 // It runs from validateAll, not validateStatic, so ReadTable — which calls
 // validateStatic alone — stays exempt: a table an older hookyard wrote before
@@ -330,7 +331,7 @@ func validateCatalog(where string, h Handler) error {
 				return fmt.Errorf("%s: event %q is not a Pi event hookyard routes (want one of %s)",
 					where, event, strings.Join(vocab.PiCatalog, ", "))
 			}
-		case vocab.Codex, vocab.Cursor:
+		case vocab.Codex, vocab.Cursor, vocab.Agy:
 			// No catalog to check against (see above).
 		}
 	}
