@@ -14,8 +14,12 @@ import (
 // owns every checkout so the kernel refuses the caller's writes there.
 type Boundary struct{ UID uint32 }
 
-// walkBudget bounds the entries detection checks in one checkout.
-var walkBudget = 20000
+// walkBudget bounds the entries detection checks in one checkout outside
+// .git/objects, and objectBudget the files and symlinks under it.
+var (
+	walkBudget   = 20000
+	objectBudget = 1 << 17
+)
 
 // probe is what detection asks the filesystem.
 type probe interface {
@@ -150,33 +154,47 @@ func ancestors(p string) []string {
 	return out
 }
 
-var errBudget = errors.New("over budget")
+var (
+	errWalkBudget   = errors.New("over the walk budget")
+	errObjectBudget = errors.New("over the object budget")
+)
 
-// walk checks every dir under root, and every regular file outside
-// .git/objects, without following a symlink and within walkBudget entries.
+// walk checks every dir, regular file and symlink under root, without
+// descending into a symlinked dir. Files and symlinks under .git/objects
+// count against objectBudget, everything else against walkBudget. A symlink
+// is checked too: writable follows it to its target, git's view, while the
+// owner rule asks for the link itself.
 func walk(p probe, root string) error {
-	budget := walkBudget
+	entries, objects := walkBudget, objectBudget
+	objDir := filepath.Join(root, ".git", "objects") + string(filepath.Separator)
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("%s cannot be walked: %w", path, err)
 		}
-		switch {
+		switch t := d.Type(); {
 		case d.IsDir():
-		case d.Type().IsRegular():
-			if rel, err := filepath.Rel(root, path); err == nil && strings.HasPrefix(filepath.ToSlash(rel), ".git/objects/") {
-				return nil
+		case t.IsRegular(), t&fs.ModeSymlink != 0:
+			if strings.HasPrefix(path, objDir) {
+				if objects == 0 {
+					return errObjectBudget
+				}
+				objects--
+				return checkEntry(p, path)
 			}
 		default:
 			return nil
 		}
-		if budget == 0 {
-			return errBudget
+		if entries == 0 {
+			return errWalkBudget
 		}
-		budget--
+		entries--
 		return checkEntry(p, path)
 	})
-	if errors.Is(err, errBudget) {
-		return fmt.Errorf("%s holds more than %d entries", root, walkBudget)
+	switch {
+	case errors.Is(err, errWalkBudget):
+		return fmt.Errorf("%s holds more than %d entries outside .git/objects", root, walkBudget)
+	case errors.Is(err, errObjectBudget):
+		return fmt.Errorf("%s holds more than %d files under .git/objects (git gc packs them)", root, objectBudget)
 	}
 	return err
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/noamsto/hookyard/cmd/priors/internal/config"
 	"github.com/noamsto/hookyard/cmd/priors/internal/route"
@@ -377,5 +378,85 @@ func TestServeReplyIsOneObject(t *testing.T) {
 	}
 	if len(v) != 1 || v["refused"] == nil {
 		t.Errorf("reply = %v, want {\"refused\":…}", v)
+	}
+}
+
+// shortDeadline sets serveDeadline to d for the test.
+func shortDeadline(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := serveDeadline
+	serveDeadline = d
+	t.Cleanup(func() { serveDeadline = old })
+}
+
+// serveAsync runs Serve on server in the background and returns its exit
+// code, failing the test if it does not return within limit.
+func serveAsync(t *testing.T, server *os.File, env Env, limit time.Duration) (code int, stderr string, took time.Duration) {
+	t.Helper()
+	var errb bytes.Buffer
+	done := make(chan int, 1)
+	start := time.Now()
+	go func() { done <- Serve(context.Background(), server, []string{"serve", "personal"}, &errb, env) }()
+	select {
+	case code = <-done:
+	case <-time.After(limit):
+		t.Fatalf("Serve did not return within %v", limit)
+	}
+	return code, errb.String(), time.Since(start)
+}
+
+// A peer that sends part of a request and never half-closes is refused at
+// the deadline, and the server returns.
+func TestServeRequestDeadline(t *testing.T) {
+	shortDeadline(t, 300*time.Millisecond)
+	env, _ := fakeEnv(t)
+	server, client := socketPair(t)
+	if _, err := client.WriteString(`{"v":1,`); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr, took := serveAsync(t, server, env, 5*time.Second)
+	if code != 1 || took < 200*time.Millisecond {
+		t.Errorf("exit = %d after %v, want 1 at the deadline", code, took)
+	}
+	_ = server.Close()
+	out, err := io.ReadAll(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := decodeReply(t, string(out))
+	if !strings.HasPrefix(resp.Refused, "the request did not arrive within ") {
+		t.Errorf("reply = %+v, want a refusal for the late request", resp)
+	}
+	if !strings.Contains(stderr, resp.Refused) {
+		t.Errorf("stderr = %q, want the refusal logged", stderr)
+	}
+}
+
+// A write that waits on another's lock fails as busy at the deadline,
+// without running the op.
+func TestServeBusyLock(t *testing.T) {
+	shortDeadline(t, 300*time.Millisecond)
+	env, cfg := fakeEnv(t)
+	f, err := os.OpenFile(filepath.Join(cfg.PersonalStore, ".git", LockFile), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	server, client := socketPair(t)
+	send(t, client, publishBody)
+	code, _, took := serveAsync(t, server, env, 5*time.Second)
+	if code != 1 || took < 200*time.Millisecond {
+		t.Errorf("exit = %d after %v, want 1 at the deadline", code, took)
+	}
+	_ = server.Close()
+	out, err := io.ReadAll(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp := decodeReply(t, string(out)); resp.Failed != "the store is busy (another write holds its lock)" {
+		t.Errorf("reply = %+v, want a busy failure", resp)
 	}
 }

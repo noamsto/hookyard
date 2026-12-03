@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/noamsto/hookyard/cmd/priors/internal/config"
 	"github.com/noamsto/hookyard/cmd/priors/internal/gate"
@@ -19,6 +21,13 @@ import (
 // LockFile is the service's lock, inside the checkout's .git: a file the
 // store account owns at 0600, which the agent cannot open.
 const LockFile = "priors-store.lock"
+
+// serveDeadline bounds one connection, below the client's callTimeout so a
+// reply is never later than the client waits.
+var serveDeadline = 45 * time.Second
+
+// lockRetry is the wait between tries for a held lock.
+const lockRetry = 50 * time.Millisecond
 
 // Env is the server's view of its process and its operations, injectable
 // for tests.
@@ -114,19 +123,39 @@ func Serve(ctx context.Context, conn *os.File, args []string, stderr io.Writer, 
 	if err != nil {
 		return refuse("connection: %v", err)
 	}
+	// FileConn dups the socket onto the runtime poller, where deadlines
+	// work: one overall deadline, below the client's callTimeout, bounds the
+	// request, the lock, the op and the reply, so no peer can pin the
+	// service. The request, lock and op stop a tenth early, leaving the
+	// reply time to report even a deadline.
+	nc, err := net.FileConn(conn)
+	if err != nil {
+		return refuse("connection: %v", err)
+	}
+	defer func() { _ = nc.Close() }()
+	start := time.Now()
+	deadline, work := start.Add(serveDeadline), start.Add(serveDeadline-serveDeadline/10)
+	if err := nc.SetDeadline(deadline); err != nil {
+		return refuse("connection: %v", err)
+	}
+	if err := nc.SetReadDeadline(work); err != nil {
+		return refuse("connection: %v", err)
+	}
+	ctx, cancel := context.WithDeadline(ctx, work)
+	defer cancel()
 
 	// The service's own settings: the trust file decides push, and a
 	// service that exists to commit always commits.
 	cfg.Push = cfg.Boundary.Push
 	cfg.Commit = nil
-	resp := handle(ctx, conn, cfg, id, path, peer, env)
+	resp := handle(ctx, nc, cfg, id, path, peer, env)
 	switch {
 	case resp.Refused != "":
 		_, _ = fmt.Fprintf(stderr, "priors store serve %s: refused for uid %d: %s\n", name, peer, resp.Refused)
 	case resp.Failed != "":
 		_, _ = fmt.Fprintf(stderr, "priors store serve %s: failed for uid %d: %s\n", name, peer, resp.Failed)
 	}
-	if err := json.NewEncoder(conn).Encode(resp); err != nil {
+	if err := json.NewEncoder(nc).Encode(resp); err != nil {
 		_, _ = fmt.Fprintf(stderr, "priors store serve %s: writing the response: %v\n", name, err)
 		return 1
 	}
@@ -136,13 +165,18 @@ func Serve(ctx context.Context, conn *os.File, args []string, stderr io.Writer, 
 	return 0
 }
 
-// handle reads the request, takes the service lock and runs the op.
+// handle reads the request, takes the service lock and runs the op, all
+// before ctx's deadline.
 func handle(ctx context.Context, conn io.Reader, cfg config.Config, id route.StoreID, path string, peer uint32, env Env) Response {
 	req, err := DecodeRequest(conn)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return Response{Refused: fmt.Sprintf("the request did not arrive within %gs", (serveDeadline - serveDeadline/10).Seconds())}
+	}
 	if err != nil {
 		return Response{Refused: err.Error()}
 	}
-	unlock, err := lockCheckout(path)
+	deadline, _ := ctx.Deadline()
+	unlock, err := lockCheckout(path, deadline)
 	if err != nil {
 		return Response{Failed: err.Error()}
 	}
@@ -168,9 +202,13 @@ func handle(ctx context.Context, conn io.Reader, cfg config.Config, id route.Sto
 	return Response{Outcome: res.Outcome, Path: res.Path, Warning: res.Warning, Reports: res.Reports}
 }
 
+// errBusy is a lock still held by another write at the deadline.
+var errBusy = errors.New("the store is busy (another write holds its lock)")
+
 // lockCheckout takes the service's exclusive flock in the physical
-// checkout's .git. O_NOFOLLOW keeps a planted symlink from redirecting it.
-func lockCheckout(checkout string) (unlock func(), err error) {
+// checkout's .git, retrying until deadline. O_NOFOLLOW keeps a planted
+// symlink from redirecting it.
+func lockCheckout(checkout string, deadline time.Time) (unlock func(), err error) {
 	physical, err := filepath.EvalSymlinks(checkout)
 	if err != nil {
 		return nil, fmt.Errorf("store service lock: %w", err)
@@ -180,9 +218,18 @@ func lockCheckout(checkout string) (unlock func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("store service lock: %w", err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil { //nolint:gosec // a file descriptor fits in an int
-		_ = f.Close()
-		return nil, fmt.Errorf("store service lock %s: %w", path, err)
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) //nolint:gosec // a file descriptor fits in an int
+		switch {
+		case err == nil:
+			return func() { _ = f.Close() }, nil
+		case !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR):
+			_ = f.Close()
+			return nil, fmt.Errorf("store service lock %s: %w", path, err)
+		case !time.Now().Before(deadline):
+			_ = f.Close()
+			return nil, errBusy
+		}
+		time.Sleep(min(lockRetry, time.Until(deadline)))
 	}
-	return func() { _ = f.Close() }, nil
 }

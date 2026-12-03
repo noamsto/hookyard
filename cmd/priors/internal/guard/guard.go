@@ -441,8 +441,9 @@ func (c *check) target(t gate.Target, cands []string) string {
 		switch {
 		case unknown:
 			// The config file and indexes are matched before the budgeted
-			// walk, so an unmatched link is a store file, which the kernel
-			// guards when the boundary is in place.
+			// walk, so an unmatched link is either a store file, which the
+			// kernel guards when the boundary is in place, or a file the
+			// guard does not protect (the state and config residual).
 			if r := c.g.uncertain(deny("the command writes %s, which has hard links the guard cannot match to a store file%s", p, argument(t, p))); r != "" {
 				return r
 			}

@@ -113,7 +113,10 @@ push      = true  # the store service pushes after each commit (default false)
 - (A) A socket-activated service (recommended):
   - one unix socket per store, `<socket root>/<store id>.sock`;
   - the socket root is compiled in: `/run/priors-store` on Linux,
-    `/var/run/priors-store` on darwin, whose sealed system volume has no `/run`;
+    `/var/db/priors-run` on darwin. darwin's sealed system volume has no
+    `/run`, and `/var/run` is cleared at boot while launchd loads the daemon
+    before nix-darwin's `postActivation` could recreate a dir there, so the
+    root sits on persistent `/var/db` (§10);
   - systemd `Accept=yes` (launchd: `inetdCompatibility`, `Wait = false`) starts
     one `priors store serve <personal|work>` per connection, as user `priors`,
     with the connection on stdin and stdout.
@@ -184,9 +187,15 @@ changed.
 agent cannot hold it to stall the service. The client still takes its own
 state-dir lock around routing and its duplicate check.
 
+**Time bounds.** The service bounds each connection itself at 45 s, covering
+the request read, the lock wait and the op. The unit's `RuntimeMaxSec` (90 s,
+§10) is the backstop that kills a server stuck past its own bound, and the
+socket's `MaxConnections` caps how many run at once.
+
 **The client** dials the socket with a 60 s deadline, writes the request,
 half-closes, then reads a response of at most 1 MiB. A missing socket is a
-refusal that names its path.
+refusal that names its path. A client that gives up at 60 s with no reply
+reports "outcome unknown": the service may still have committed the fact.
 
 ## 6. What runs where
 
@@ -220,13 +229,16 @@ count as in place:
   by the calling process, and not owned by its euid;
 - its `.git` is a directory, not a gitfile or a symlink. Either of those would
   point git at a dir outside the checkout, which the walk never sees;
-- a walk of the checkout finds every directory, and every regular file outside
-  `.git/objects`, not writable and not owned by the calling euid. The walk does
-  not follow symlinks and has a budget of 20000 entries.
-  - Loose objects are skipped, so the budget does not erode as the store grows.
-    Git writes them 0444 inside object dirs the walk does check, so replacing
-    one needs a writable dir.
-  - Over budget, or a walk error, counts as not in place.
+- a walk of the checkout finds every directory, regular file and symlink not
+  writable and not owned by the calling euid. The walk never descends into a
+  symlinked dir.
+  - Files under `.git/objects` are checked too, against their own budget of
+    `1 << 17` files, so the main budget of 20000 entries does not erode as the
+    store grows. Over that budget the boundary counts as not in place; `git gc`
+    packs loose objects and brings the count back down.
+  - A symlink is checked as git sees it: `access(W_OK)` follows it, so a link to
+    a writable target fails, while the owner rule asks about the link itself.
+  - Over either budget, or a walk error, counts as not in place.
 
 The owner rule matters: an owner can `chmod` its way back to write access. A
 process running as root, or as the store account, finds the store writable, so
@@ -243,7 +255,7 @@ and no message):
 | a write while the command runs in a guarded root | deny | deny |
 | a resolved target inside, or an ancestor of, a guarded root | deny | deny |
 | a resolved target that is a hard link to a guarded file | deny | deny |
-| a resolved target with links the store walk could not match (its budget ran out) | deny | allow: the config file and indexes are matched directly, so an unmatched link can only be a store file, which the kernel protects |
+| a resolved target with links the store walk could not match (its budget ran out) | deny | allow: the config file and indexes are matched directly, so an unmatched link is either a store file, which the kernel guards, or a file the guard does not protect (the state and config residual below) |
 | an opaque target whose literal prefix lies inside a guarded root (`~/notes/$x`) | deny | deny |
 | an opaque target whose literal prefix only holds a guarded root (`/`, `~/`; a URL the reader splits at its colon leaves `//…`) | deny | allow: the write could land anywhere below the prefix |
 | an unresolved write from a dir the guard cannot tell | deny | allow |
@@ -280,26 +292,39 @@ agent's uid has a route to root: a rootful `docker` group, a Nix trusted user,
 a `NOPASSWD` rule. With one, an agent can write the store as root, or as
 `priors`, past the kernel boundary. With the boundary in place, the guard no
 longer refuses the unreadable commands that might do that. The owner's hosts
-fail §4.4's preconditions today (`docker`, `trusted-users`). The options:
+fail §4.4's preconditions today (`docker`, `trusted-users`).
+
+The concrete exploit, on a host with a rootful `docker` group (the owner's
+today): `docker run -v <storeRoot>:/s alpine sh -c "$(…)"`. Today the guard
+denies it as shell code it cannot read. With the boundary in place it is
+allowed, and the container writes the store as root. Against that vector the
+boundary is weaker than today's guard. The options:
 
 - (A) nix-config writes `[boundary]` on every host that deploys the store
-  account (recommended).
+  account.
   - The kernel then closes every non-root write: all mistakes, and any forgery
     that does not first escalate.
-  - Root escalation is a stated residual, as attestation already is on an
-    `owner-admin` host.
-  - Today's guard is no wall against a deliberate forger either (the open #283
-    and #284 families).
+  - It removes the false refusals of §1 on the owner's hosts.
+  - It trades away today's refusal of the exploit above: root escalation
+    becomes a stated residual, as attestation already is on an `owner-admin`
+    host. Today's guard is no wall against a deliberate forger either (the open
+    #283 and #284 families), but it does refuse that command.
 - (B) nix-config writes `[boundary]` only where §4.4's non-root-equivalence
   assertions pass, the same pattern as its empty attestation allowlist. The
   owner's hosts keep the strict guard until they drop `docker` and
   `trusted-users`.
-- (C) (A), plus priors stays strict while the calling process holds a
-  privileged group (the attest host check's list: `wheel`, `admin`, `docker`,
-  …). On the owner's hosts today this is (B).
+- (C) (A), plus a small `os.Getgroups()` check in the guard's `uncertain()`:
+  the guard stays strict while the calling process holds a privileged group
+  (the attest host check's list: `wheel`, `admin`, `docker`, …).
+  - It keeps today's protection on root-equivalent hosts, at the cost of the
+    owner's relief there until `docker` and `trusted-users` are dropped. On the
+    owner's hosts today this is (B).
+  - A Nix trusted user is not a group, so the check sees it only when it is
+    granted through one (`trusted-users = [ "@wheel" ]`).
 
-The priors code is the same under all three. (B)'s gating lives in nix-config,
-and (C) would be a follow-up guard check.
+Recommended: (A) if the owner accepts that trade for removing the false
+refusals; otherwise (C). The priors code is the same under (A) and (B), whose
+gating lives in nix-config; (C) is a follow-up guard check.
 
 ## 8. Commands under the switch
 

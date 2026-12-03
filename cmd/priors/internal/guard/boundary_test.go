@@ -56,12 +56,18 @@ func (f *fakeProbe) euid() uint32 {
 func storeTree(t *testing.T, parent string) string {
 	t.Helper()
 	store := filepath.Join(parent, "store")
-	for _, name := range []string{"MEMORY.md", "facts/a.md", ".git/config", ".git/objects/ab/cdef"} {
+	for _, name := range []string{"MEMORY.md", "facts/a.md", ".git/config", ".git/hooks/pre-commit.sample", ".git/objects/ab/cdef", ".git/objects/pack/pack-1.pack", ".git/objects/info/alternates"} {
 		p := filepath.Join(store, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A symlink to a dir holds nothing the walk descends into.
+	for link, target := range map[string]string{".git/hooks/post-commit": "pre-commit.sample", ".git/hooks/d": "../../facts"} {
+		if err := os.Symlink(target, filepath.Join(store, link)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -95,7 +101,8 @@ func TestBoundaryDetection(t *testing.T) {
 		// to the probe's answer; the store root is owned by storeUID unless
 		// a row says otherwise.
 		entries map[string]fakeEntry
-		budget  int
+		// budget and objects, when set, replace walkBudget and objectBudget.
+		budget, objects int
 		// why is the failure's reason, relative paths joined to the store;
 		// "" means the boundary holds.
 		why string
@@ -111,15 +118,31 @@ func TestBoundaryDetection(t *testing.T) {
 		{name: "file inside writable", entries: map[string]fakeEntry{"facts/a.md": {file: true, writable: true}}, why: "@S/facts/a.md is writable"},
 		{name: "dir inside owned by the caller", entries: map[string]fakeEntry{"facts": {uid: callerID}}, why: "@S/facts is owned by uid 1000 (the caller)"},
 		{name: "git config owned by the caller", entries: map[string]fakeEntry{".git/config": {uid: callerID, file: true}}, why: "@S/.git/config is owned by uid 1000 (the caller)"},
-		{name: "loose object writable is skipped", entries: map[string]fakeEntry{".git/objects/ab/cdef": {file: true, writable: true}}},
+		{name: "loose object owned by the store account passes", entries: map[string]fakeEntry{".git/objects/ab/cdef": {uid: storeUID, file: true}}},
+		{name: "loose object owned by the caller", entries: map[string]fakeEntry{".git/objects/ab/cdef": {uid: callerID, file: true}}, why: "@S/.git/objects/ab/cdef is owned by uid 1000 (the caller)"},
+		{name: "loose object writable", entries: map[string]fakeEntry{".git/objects/ab/cdef": {file: true, writable: true}}, why: "@S/.git/objects/ab/cdef is writable"},
+		{name: "pack owned by the caller", entries: map[string]fakeEntry{".git/objects/pack/pack-1.pack": {uid: callerID, file: true}}, why: "@S/.git/objects/pack/pack-1.pack is owned by uid 1000 (the caller)"},
+		{name: "alternates writable", entries: map[string]fakeEntry{".git/objects/info/alternates": {uid: storeUID, file: true, writable: true}}, why: "@S/.git/objects/info/alternates is writable"},
 		{name: "object dir writable", entries: map[string]fakeEntry{".git/objects/ab": {writable: true}}, why: "@S/.git/objects/ab is writable"},
-		{name: "walk budget exceeded", budget: 3, why: "@S holds more than 3 entries"},
+		// access() follows a link, so the probe's writable answers for its
+		// target; the owner rule asks for the link itself.
+		{name: "symlink to a writable target", entries: map[string]fakeEntry{".git/hooks/post-commit": {uid: storeUID, file: true, writable: true}}, why: "@S/.git/hooks/post-commit is writable"},
+		{name: "symlink to an unwritable target passes", entries: map[string]fakeEntry{".git/hooks/post-commit": {uid: storeUID, file: true}}},
+		{name: "symlink owned by the caller", entries: map[string]fakeEntry{".git/hooks/post-commit": {uid: callerID, file: true}}, why: "@S/.git/hooks/post-commit is owned by uid 1000 (the caller)"},
+		{name: "symlinked dir not followed", entries: map[string]fakeEntry{".git/hooks/d/a.md": {file: true, writable: true}}},
+		{name: "walk budget exceeded", budget: 3, why: "@S holds more than 3 entries outside .git/objects"},
+		{name: "object budget exceeded", objects: 2, why: "@S holds more than 2 files under .git/objects (git gc packs them)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.budget != 0 {
 				old := walkBudget
 				walkBudget = c.budget
 				t.Cleanup(func() { walkBudget = old })
+			}
+			if c.objects != 0 {
+				old := objectBudget
+				objectBudget = c.objects
+				t.Cleanup(func() { objectBudget = old })
 			}
 			store := storeTree(t, tempDir(t))
 			fp := &fakeProbe{entries: map[string]fakeEntry{store: {uid: storeUID}}}
@@ -268,6 +291,22 @@ func TestBoundaryRealEntryOwnedByCaller(t *testing.T) {
 	}
 }
 
+// TestBoundaryRealSymlinkFollowed checks the default probe on a symlink:
+// writability is its target's, so a link to a writable file fails.
+func TestBoundaryRealSymlinkFollowed(t *testing.T) {
+	dir := tempDir(t)
+	target, link := filepath.Join(dir, "target"), filepath.Join(dir, "link")
+	if err := os.WriteFile(target, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkEntry(osProbe{}, link); err == nil || err.Error() != link+" is writable" {
+		t.Errorf("checkEntry(%s) = %v; want writable", link, err)
+	}
+}
+
 // boundaryGuard is a guard over the sandbox's paths with the boundary on,
 // asking fp.
 func (sb sandbox) boundaryGuard(fp probe) *Guard {
@@ -357,9 +396,9 @@ func TestBoundaryProvenWritesStayDenied(t *testing.T) {
 }
 
 // TestBoundaryUnmatchedLinkAllowed checks a write to a file whose hard links
-// the budgeted walk could not match: an unmatched link can only be a store
-// file, which the kernel guards, since the config and indexes are matched
-// before the walk.
+// the budgeted walk could not match. The config and indexes are matched
+// before the walk, so an unmatched link is either a store file, which the
+// kernel guards, or a file the guard does not protect.
 func TestBoundaryUnmatchedLinkAllowed(t *testing.T) {
 	old := linkBudget
 	linkBudget = 0

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/noamsto/hookyard/cmd/priors/internal/write"
 )
@@ -179,5 +180,36 @@ func TestCallMissingSocket(t *testing.T) {
 	_, err := Call(context.Background(), "personal", Request{V: 1, Op: OpIndex})
 	if err == nil || !strings.HasPrefix(err.Error(), "store service "+path+": ") {
 		t.Errorf("err = %v, want one naming %s", err, path)
+	}
+}
+
+// A service that reads the whole request and never replies may still have
+// written: the timeout says the outcome is unknown.
+func TestCallTimeoutOutcomeUnknown(t *testing.T) {
+	old := callTimeout
+	callTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { callTimeout = old })
+	root := shortRoot(t)
+	path := filepath.Join(root, "personal.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		_, _ = io.ReadAll(c)
+		<-release
+	}()
+	_, err = Call(context.Background(), "personal", Request{V: 1, Op: OpIndex})
+	want := "store service " + path + " did not reply within 0.2s; the write may or may not have happened (check the checkout's log)"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -15,11 +16,11 @@ import (
 	"github.com/noamsto/hookyard/cmd/priors/internal/write"
 )
 
-const (
-	// MaxResponse is the largest response the client reads, in bytes.
-	MaxResponse = 1 << 20
-	callTimeout = 60 * time.Second
-)
+// MaxResponse is the largest response the client reads, in bytes.
+const MaxResponse = 1 << 20
+
+// callTimeout bounds one call, above the service's serveDeadline.
+var callTimeout = 60 * time.Second
 
 // dialRoot is the socket root Call dials under; tests point it at a temp dir.
 var dialRoot = socketRoot
@@ -76,6 +77,13 @@ func call(ctx context.Context, path string, req Request) (Response, error) {
 		return Response{}, fmt.Errorf("store service %s: %w", path, err)
 	}
 	reply, err := io.ReadAll(io.LimitReader(conn, MaxResponse+1))
+	// The request is sent whole, so the service may have written already.
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return Response{}, fmt.Errorf("store service %s: the call was cancelled before a reply; the write may or may not have happened (check the checkout's log)", path)
+		}
+		return Response{}, fmt.Errorf("store service %s did not reply within %gs; the write may or may not have happened (check the checkout's log)", path, callTimeout.Seconds())
+	}
 	if err != nil && (!closed(err) || len(reply) > 0) {
 		return Response{}, fmt.Errorf("store service %s: reading the response: %w", path, err)
 	}
