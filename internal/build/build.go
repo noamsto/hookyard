@@ -308,9 +308,8 @@ func agy(opts Options) error {
 		return err
 	}
 
-	// The table is written before hooks.json, matching claudeCode. A failed
-	// table write must not leave hooks.json pointing at a route that prints
-	// nothing.
+	// hooks.json is the file agy runs. It is written after the table so a
+	// failed table write cannot register a route that prints nothing.
 	if err := manifest.WritePluginTable(tablePath, handlers); err != nil {
 		return err
 	}

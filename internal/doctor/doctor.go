@@ -535,8 +535,6 @@ func cursorFindings(p Paths, dir, stateDir string) []Finding {
 		trust.Fix = "Open the target workspace in Cursor and accept its workspace-trust prompt."
 	}
 
-	// competingWriter stays on the legacy hooks file. Registration and the
-	// router path follow whichever file this binary actually runs.
 	reg, router := cursorRegistration(p, hooks)
 	return []Finding{trust, reg, router, competingWriter(stateDir, hooks)}
 }
