@@ -1104,14 +1104,16 @@ It over-denies:
 - a `cd NAME` where `NAME` is a host variable, or one the command binds,
   which also changes into its value with `cdable_vars` off (`cd NOTES; rm
   facts/a.md` from anywhere, when `$NOTES` is a store);
-- an unknown tool whose input holds `.`, `..`, `/`, or a word that names a
-  store or a dir holding one relative to the cwd (`{"repo":"notes"}` from
-  `~`), though the delegation tools (`subagent`, `task`, `agent`) are reads, so
-  their prompt text is not judged;
+- an unknown tool whose input holds, under a path key, `.`, `..`, `/`, or a
+  word that names a store or a dir holding one relative to the cwd
+  (`{"path":"notes"}` from `~`), though the delegation tools (`subagent`,
+  `task`, `agent`) are reads, so their prompt text is not judged;
 - a write tool's text under an unknown key (or a content key when the input
-  has no path key) that holds a path token naming a store, a dir holding one
-  (an issue comment body naming `~/notes/MEMORY.md`),
-  and a path-key string any token of which names one (`a,notes` from `~`);
+  has no path key) that holds a path token naming a file in a store (an issue
+  comment body naming `~/notes/MEMORY.md`), though a dir that only holds a
+  store, such as a bare `/` or `~` in an event description, is prose and is
+  not judged; and a path-key string any token of which names a store or a dir
+  holding one (`a,notes` from `~`);
 - an MCP read tool outside the list that names a store's `.git`
   (`read_multiple_files`);
 - an embedded JSON document in a tool input that is past its budget.

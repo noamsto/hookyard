@@ -657,6 +657,8 @@ func TestToolDenies(t *testing.T) {
 		{name: "packed paths colon", want: "/notes/MEMORY.md, the personal store's generated index", tool: "mcp__x__do", input: sb.input(map[string]any{"paths": "@H/work/a:@H/notes/MEMORY.md"})},
 		{name: "packed paths space", want: "/notes/MEMORY.md, the personal store's generated index", tool: "mcp__x__do", input: sb.input(map[string]any{"paths": "@H/work/a @H/notes/MEMORY.md"})},
 		{name: "packed relative name", want: "which holds the personal store", cwd: ".", tool: "mcp__x__do", input: sb.input(map[string]any{"paths": "a,notes"})},
+		{name: "path key naming root", want: "/, which holds the personal store", tool: "mcp__x__delete", input: sb.input(map[string]any{"path": "/"})},
+		{name: "path key in embedded json naming home", want: "which holds the personal store", tool: "mcp__x__do", input: sb.input(map[string]any{"args": `{"path":"~"}`})},
 		{name: "assignment in args", want: "/notes/MEMORY.md, the personal store's generated index", tool: "mcp__x__do", input: sb.input(map[string]any{"args": "path=@H/notes/MEMORY.md"})},
 		{name: "long option in args", want: "/notes/MEMORY.md, the personal store's generated index", tool: "mcp__x__do", input: sb.input(map[string]any{"args": "--out=@H/notes/MEMORY.md"})},
 		{name: "json in a string", want: "/notes/MEMORY.md, the personal store's generated index", tool: "mcp__x__do", input: sb.input(map[string]any{"args": `{"path":"@H/notes/MEMORY.md"}`})},
@@ -737,6 +739,9 @@ func TestToolAllows(t *testing.T) {
 		{name: "content naming a store path", tool: "Write", input: sb.input(map[string]any{"file_path": "@H/work/b.md", "content": "@H/notes/.attest/e"})},
 		{name: "edit texts naming a store path", tool: "Edit", input: sb.input(map[string]any{"file_path": "@H/work/a.md", "old_string": "@H/notes/MEMORY.md", "new_string": "@H/notes/.attest/e"})},
 		{name: "mcp prose naming no store", tool: "mcp__x__write", input: sb.input(map[string]any{"body": "see a, b and c/d"})},
+		{name: "mcp prose with a bare slash", tool: "mcp__calendar__create_event", input: sb.input(map[string]any{"description": "Check with: money orders / money holdings."})},
+		{name: "mcp prose naming home", tool: "mcp__x__write", input: sb.input(map[string]any{"body": "dotfiles live under ~ and @H"})},
+		{name: "mcp content naming root", tool: "mcp__x__write", input: sb.input(map[string]any{"text": "mounted at /"})},
 		{name: "packed project paths", tool: "mcp__x__do", input: sb.input(map[string]any{"paths": "@H/work/a,@H/work/b"})},
 
 		// JSON files written whole: their content is not read as input.
