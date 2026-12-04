@@ -19,11 +19,19 @@ type Input struct {
 	Verdict        Verdict
 	Reason         string
 	Advice         string
-	// StopHookActive is set for turn_end on pi, Claude Code and Codex, from
-	// the native payload's stop_hook_active. True means a block rendered now
-	// would not be acted on: on pi (D3, docs/design/hookyard.md §11.2) the
-	// bridge already spent this run's one continuation; on Claude Code and
-	// Codex (§11.3) this Stop is already a continuation a Stop hook forced.
+	// StopHookActive is set for turn_end on pi, Claude Code, Codex, agy, and
+	// Grok's native Stop. pi, Claude Code, and Codex read stop_hook_active.
+	// agy reads continuationActive: missing or false leaves this false, so
+	// the first deny still prints. Grok's native Stop (cursor engine,
+	// canonical turn_end, native event exactly "Stop") reads stopHookActive.
+	// JSON true and false return themselves. A missing, null, or non-bool
+	// value is true, so an unreadable flag settles instead of forcing another
+	// continuation. Lowercase native "stop" and stop_hook_active are not that
+	// read. True means a block rendered now would not be acted on: on pi (D3,
+	// docs/design/hookyard.md §11.2) the bridge already spent this run's one
+	// continuation; on Claude Code, Codex, and Grok (§11.3) this Stop is
+	// already a continuation a Stop hook forced. On agy, continuationActive
+	// true is that same "already continuing" signal.
 	// Render must not print a block it knows the engine will ignore — doing
 	// so would leave the record claiming an enforcement that never happened.
 	StopHookActive bool
@@ -112,6 +120,27 @@ type stopResponse struct {
 	Reason   string `json:"reason"`
 }
 
+// agyContinueResponse is agy's Stop deny. decision "continue" asks the engine
+// to keep going. No omitempty: renderAgyContinue is the only producer and
+// always sets both.
+type agyContinueResponse struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason"`
+}
+
+// agyOverwrite is agy's post_tool advisory. renderAgyAdvisoryOnly emits it
+// only when advice is non-empty.
+type agyOverwrite struct {
+	OverwriteResult string `json:"overwriteResult"`
+}
+
+// grokDecision is Grok-native PreToolUse (native event "PreToolUse"). Legacy
+// preToolUse stays on cursorResponse.
+type grokDecision struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason,omitempty"`
+}
+
 // Render turns a consolidated decision into the bytes one engine expects on
 // one event. It is total: an (engine, event) pair with no decision slot and no
 // advisory slot prints nothing rather than failing, so no caller needs a
@@ -126,6 +155,15 @@ func Render(in Input) Rendered {
 			case vocab.ClaudeCode, vocab.Codex:
 				return renderTurnEnd(in, renderStopBlock)
 			case vocab.Cursor:
+				// Native "Stop" is Grok's turn_end. Legacy "stop" is not a
+				// decision slot, so it never reaches this branch.
+				if in.NativeEvent == "Stop" {
+					return renderTurnEnd(in, renderStopBlock)
+				}
+			case vocab.Agy:
+				// continuationActive missing or false leaves StopHookActive
+				// false, so the first deny still prints.
+				return renderTurnEnd(in, renderAgyContinue)
 			}
 			return Rendered{Enforced: in.Verdict == Abstain}
 		}
@@ -138,11 +176,13 @@ func Render(in Input) Rendered {
 			return renderCursor(in)
 		case vocab.Pi:
 			return renderPi(in)
+		case vocab.Agy:
+			return renderAgyPreTool(in)
 		}
 		return Rendered{Enforced: in.Verdict == Abstain}
 	}
-	// All four engines reach this branch on events that have an advisory slot
-	// and no decision slot.
+	// This branch is an advisory slot with no decision slot. agy pre_tool has
+	// both and returns above, printing nothing.
 	if HasAdvisorySlot(in.Engine, in.CanonicalEvent, in.NativeEvent) {
 		switch in.Engine {
 		case vocab.ClaudeCode:
@@ -153,6 +193,8 @@ func Render(in Input) Rendered {
 			return renderPiAdvisoryOnly(in)
 		case vocab.Cursor:
 			return renderCursorAdvisoryOnly(in)
+		case vocab.Agy:
+			return renderAgyAdvisoryOnly(in)
 		}
 	}
 	return Rendered{Enforced: in.Verdict == Abstain}
@@ -260,6 +302,9 @@ func renderCodexDeny(nativeEvent, reason, advice string) Rendered {
 // one. Standalone advice on session_start and post_tool goes through
 // renderCursorAdvisoryOnly instead.
 func renderCursor(in Input) Rendered {
+	if in.NativeEvent == "PreToolUse" {
+		return renderGrokPreTool(in)
+	}
 	if in.Verdict == Abstain {
 		return Rendered{Enforced: true}
 	}
@@ -273,6 +318,25 @@ func renderCursor(in Input) Rendered {
 	}
 	out := cursorResponse{Permission: string(in.Verdict), UserMessage: strings.Join(message, "\n\n")}
 	return Rendered{Stdout: marshal(out), Enforced: true, AdviceDelivered: in.Advice != ""}
+}
+
+// renderGrokPreTool renders Grok-native PreToolUse. deny and ask use
+// decision/reason, with advice joined into the one reason field, and are
+// enforced. Explicit allow prints nothing and stays unenforced: a printed
+// allow would auto-approve, and silence leaves Grok's own permission flow,
+// which is not the allow the handler asked for. Abstain prints nothing and
+// is enforced. Legacy preToolUse never reaches here; it stays on
+// permission/user_message in renderCursor.
+func renderGrokPreTool(in Input) Rendered {
+	switch in.Verdict {
+	case Deny, Ask:
+		out := grokDecision{Decision: string(in.Verdict), Reason: joinReasonAdvice(in.Reason, in.Advice)}
+		return Rendered{Stdout: marshal(out), Enforced: true, AdviceDelivered: in.Advice != ""}
+	case Allow:
+		return Rendered{}
+	default: // Abstain
+		return Rendered{Enforced: true}
+	}
 }
 
 // renderCursorAdvisoryOnly renders additional_context on the Cursor events with
@@ -347,9 +411,10 @@ func piAskDegradedReason(handlerReason string) string {
 }
 
 // renderTurnEnd renders the turn_end decision slot (pi D3, Claude Code and
-// Codex §11.3). Deny means "do not stop yet — continue with this reason",
-// rendered through the engine's own block wire shape (renderPiDeny for pi,
-// renderStopBlock for Claude Code/Codex). Unlike pre_tool's
+// Codex §11.3, agy Stop, Grok native Stop). Deny means "do not stop yet —
+// continue with this reason", rendered through the engine's own block wire
+// shape (renderPiDeny for pi, renderStopBlock for Claude Code, Codex, and
+// Grok's native Stop, renderAgyContinue for agy). Unlike pre_tool's
 // renderPi/renderCodex, Ask is not degraded to deny, because there is no safe
 // direction to degrade to here — a forced continuation is not "safer" than
 // stopping. Allow and Abstain print nothing; Abstain alone is
@@ -361,7 +426,7 @@ func piAskDegradedReason(handlerReason string) string {
 //
 // StopHookActive short-circuits everything above: it means a block printed
 // here would be silently ignored — pi's bridge already spent this run's one
-// continuation (pi_bridge.ts's per-run cap), or Claude Code/Codex's engine
+// continuation (pi_bridge.ts's per-run cap), or Claude Code, Codex, or Grok
 // already forced one. Render reports that honestly — nothing printed,
 // Enforced true only for Abstain — rather than claiming an enforcement the
 // engine cannot act on.
@@ -429,6 +494,37 @@ func renderPiAdvisoryOnly(in Input) Rendered {
 		return Rendered{Enforced: in.Verdict == Abstain}
 	}
 	out := piResponse{Advisory: in.Advice}
+	return Rendered{Stdout: marshal(out), Enforced: in.Verdict == Abstain, AdviceDelivered: true}
+}
+
+// renderAgyPreTool prints nothing. The agy-PreToolUse.json notes record three
+// probes: empty stdout left the tool running, non-JSON stdout blocked it, and
+// a killed hook blocked it. A channel that blocks on non-JSON or on a killed
+// hook is not an active guard. deny, ask, allow, and abstain all print
+// nothing — in particular not {"decision":"deny"}, {"decision":"ask"}, or
+// "allow" — and Enforced is false for all four. Advice would have ridden the
+// deny reason, so it is not printed either.
+func renderAgyPreTool(Input) Rendered {
+	return Rendered{}
+}
+
+// renderAgyContinue renders agy's Stop deny: {"decision":"continue","reason":...}.
+// Reason and advice join into the one reason field, the same way
+// renderStopBlock joins them. renderTurnEnd supplies the reason, including
+// the empty-reason stand-in, and skips this call when StopHookActive is set.
+func renderAgyContinue(reason, advice string) Rendered {
+	out := agyContinueResponse{Decision: "continue", Reason: joinReasonAdvice(reason, advice)}
+	return Rendered{Stdout: marshal(out), Enforced: true, AdviceDelivered: advice != ""}
+}
+
+// renderAgyAdvisoryOnly renders overwriteResult on agy post_tool, the advisory
+// slot with no decision slot. A non-abstain verdict is recorded unenforced.
+// Reason has no channel here and is dropped. Empty advice prints nothing.
+func renderAgyAdvisoryOnly(in Input) Rendered {
+	if in.Advice == "" {
+		return Rendered{Enforced: in.Verdict == Abstain}
+	}
+	out := agyOverwrite{OverwriteResult: in.Advice}
 	return Rendered{Stdout: marshal(out), Enforced: in.Verdict == Abstain, AdviceDelivered: true}
 }
 

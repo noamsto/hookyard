@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/noamsto/hookyard/internal/vocab"
@@ -25,6 +26,7 @@ type want struct {
 	toolName       string
 	toolInputJSON  string // "" means ToolInput must be nil
 	cwd            string
+	cwdFromPayload bool // compare Cwd to the payload's own cwd field
 }
 
 func TestDecodeEveryFixture(t *testing.T) {
@@ -122,6 +124,37 @@ func TestDecodeEveryFixture(t *testing.T) {
 			toolName: "", toolInputJSON: "",
 			cwd: "<PROBE>/work",
 		},
+		"agy-SessionStart.json": {
+			engine: vocab.Agy, canonicalEvent: vocab.SessionStart, nativeEvent: "SessionStart",
+			cwdFromPayload: true,
+		},
+		"agy-PreToolUse.json": {
+			engine: vocab.Agy, canonicalEvent: vocab.PreTool, nativeEvent: "PreToolUse",
+			toolName: "Bash", toolInputJSON: `{"command":"echo pong"}`,
+			cwdFromPayload: true,
+		},
+		"agy-PostToolUse.json": {
+			engine: vocab.Agy, canonicalEvent: vocab.PostTool, nativeEvent: "PostToolUse",
+			toolName: "Bash", toolInputJSON: `{"command":"echo pong"}`,
+			cwdFromPayload: true,
+		},
+		"agy-PreInvocation.json": {
+			engine: vocab.Agy, canonicalEvent: "", nativeEvent: "PreInvocation",
+			cwdFromPayload: true,
+		},
+		"agy-PostInvocation.json": {
+			engine: vocab.Agy, canonicalEvent: "", nativeEvent: "PostInvocation",
+			cwdFromPayload: true,
+		},
+		"agy-Stop.json": {
+			engine: vocab.Agy, canonicalEvent: vocab.TurnEnd, nativeEvent: "Stop",
+			cwdFromPayload: true,
+		},
+		"grok-PreToolUse.json": {
+			engine: vocab.Cursor, canonicalEvent: vocab.PreTool, nativeEvent: "PreToolUse",
+			toolName: "Bash", toolInputJSON: `{"command":"echo pong","description":"Print pong"}`,
+			cwdFromPayload: true,
+		},
 	}
 
 	for name, w := range tests {
@@ -152,7 +185,11 @@ func TestDecodeEveryFixture(t *testing.T) {
 			if env.ToolName != w.toolName {
 				t.Errorf("ToolName = %q, want %q", env.ToolName, w.toolName)
 			}
-			if env.Cwd != w.cwd {
+			if w.cwdFromPayload {
+				if env.Cwd != stringField(readNative(t, name), "cwd") {
+					t.Error("Cwd differs from the payload cwd field")
+				}
+			} else if env.Cwd != w.cwd {
 				t.Errorf("Cwd = %q, want %q", env.Cwd, w.cwd)
 			}
 			if w.toolInputJSON == "" {
@@ -258,13 +295,14 @@ var discriminatorless = map[string]bool{
 	"claude-SessionStart.json": true,
 }
 
-// The drift pin: every fixture's hook_event_name must resolve through
+// The drift pin: every fixture's hook event must resolve through
 // InboundEvent, as a known engine-only protocol-split spelling
-// (beforeShellExecution), or, for Claude Code or Pi, as that engine's own
-// engine-scoped catalog event (SessionEnd; session_shutdown). A spelling in
-// none of those means the fixture and vocab's tables have drifted apart, and
-// must fail loudly rather than being patched by inventing a fake canonical
-// mapping (§7, §8's double-fire rule) for beforeShellExecution.
+// (beforeShellExecution), as a Claude Code or Pi catalog event (SessionEnd;
+// session_shutdown), or as agy's engine-scoped PreInvocation /
+// PostInvocation. A spelling in none of those means the fixture and vocab's
+// tables have drifted apart, and must fail loudly rather than being patched
+// by inventing a fake canonical mapping (§7, §8's double-fire rule) for
+// beforeShellExecution.
 func TestEveryFixtureEventIsKnownToVocab(t *testing.T) {
 	entries, err := os.ReadDir(fixtureDir)
 	if err != nil {
@@ -286,7 +324,11 @@ func TestEveryFixtureEventIsKnownToVocab(t *testing.T) {
 			isKnownSplit := vocab.Protocol(env.NativeEvent) != ""
 			isEngineCatalog := (env.Engine == vocab.ClaudeCode && vocab.IsClaudeCodeEvent(env.NativeEvent)) ||
 				(env.Engine == vocab.Pi && vocab.IsPiEvent(env.NativeEvent))
-			if !resolvesCanonically && !isKnownSplit && !isEngineCatalog {
+			// PreInvocation fires once per model call, so it is not
+			// prompt_submit. PostInvocation is its pair. Neither is canonical.
+			isAgyScoped := env.Engine == vocab.Agy &&
+				(env.NativeEvent == "PreInvocation" || env.NativeEvent == "PostInvocation")
+			if !resolvesCanonically && !isKnownSplit && !isEngineCatalog && !isAgyScoped {
 				t.Errorf("native_event %q for %s resolves to neither a canonical event, a known "+
 					"protocol-split spelling, nor an engine catalog event", env.NativeEvent, env.Engine)
 			}
@@ -294,12 +336,15 @@ func TestEveryFixtureEventIsKnownToVocab(t *testing.T) {
 	}
 }
 
-// Each fixture must match exactly one of Detect's four rules, not merely
-// the first one checked. The likeliest future overlap is Codex growing an
+// Each fixture must match exactly one of Detect's rules, not merely the
+// first one checked. The likeliest future overlap is Codex growing an
 // effort field of its own; this turns that into a red test here rather than
 // a silent misdetection. The discriminatorless fixtures must instead match
 // none and carry an exact Claude Code catalog hook_event_name, the only
-// shape the router's fallback accepts.
+// shape the router's fallback accepts. agy is conversationId or
+// workspacePaths. Grok-native is both hookEventName and hook_event_name
+// with no cursor_version, so a legacy cursor fixture that grows the pair
+// still matches only cursor_version.
 func TestEachFixtureMatchesExactlyOneDetectionRule(t *testing.T) {
 	entries, err := os.ReadDir(fixtureDir)
 	if err != nil {
@@ -325,9 +370,15 @@ func TestEachFixtureMatchesExactlyOneDetectionRule(t *testing.T) {
 			if present(native, "pi_version") {
 				matches++
 			}
+			if present(native, "conversationId") || present(native, "workspacePaths") {
+				matches++
+			}
+			if present(native, "hookEventName") && present(native, "hook_event_name") && !present(native, "cursor_version") {
+				matches++
+			}
 			if discriminatorless[name] {
 				if matches != 0 {
-					t.Errorf("%s matched %d of Detect's four rules, want 0", name, matches)
+					t.Errorf("%s matched %d of Detect's rules, want 0", name, matches)
 				}
 				if event := stringField(native, "hook_event_name"); !vocab.IsClaudeCodeEvent(event) {
 					t.Errorf("%s hook_event_name %q is not a Claude Code catalog event", name, event)
@@ -335,7 +386,60 @@ func TestEachFixtureMatchesExactlyOneDetectionRule(t *testing.T) {
 				return
 			}
 			if matches != 1 {
-				t.Errorf("%s matched %d of Detect's four rules, want exactly 1", name, matches)
+				t.Errorf("%s matched %d of Detect's rules, want exactly 1", name, matches)
+			}
+		})
+	}
+}
+
+// Previously committed fixtures keep the engine they decoded to before agy
+// and Grok-native detection existed. claude-SessionStart.json still matches
+// none of the rules. The agy-* and grok-* captures are the new rows.
+func TestCommittedFixturesKeepTheirEngine(t *testing.T) {
+	entries, err := os.ReadDir(fixtureDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if filepath.Ext(name) != ".json" {
+			continue
+		}
+		if strings.HasPrefix(name, "agy-") || strings.HasPrefix(name, "grok-") {
+			continue
+		}
+		var want vocab.Engine
+		switch {
+		case strings.HasPrefix(name, "claude-"):
+			want = vocab.ClaudeCode
+		case strings.HasPrefix(name, "codex-"):
+			want = vocab.Codex
+		case strings.HasPrefix(name, "cursor-"):
+			want = vocab.Cursor
+		case strings.HasPrefix(name, "pi-"):
+			want = vocab.Pi
+		default:
+			t.Errorf("%s has no previously committed engine prefix", name)
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			f, err := os.Open(filepath.Join(fixtureDir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = f.Close() }()
+			env, err := Decode(f)
+			if discriminatorless[name] {
+				if !errors.Is(err, ErrUnknownEngine) {
+					t.Errorf("Decode: got %v, want ErrUnknownEngine", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Decode: %v", err)
+			}
+			if env.Engine != want {
+				t.Errorf("Engine = %q, want %q", env.Engine, want)
 			}
 		})
 	}
@@ -361,6 +465,184 @@ func TestDetectTreatsNullDiscriminatorAsAbsent(t *testing.T) {
 	}
 	if engine != vocab.Codex {
 		t.Errorf("Detect with null cursor_version = %q, want falling through to codex", engine)
+	}
+}
+
+func TestDetectAgyAndGrokNative(t *testing.T) {
+	agy, err := Detect(map[string]json.RawMessage{
+		"conversationId": json.RawMessage(`"c1"`),
+	})
+	if err != nil || agy != vocab.Agy {
+		t.Errorf("conversationId Detect = (%q, %v), want agy", agy, err)
+	}
+	agy, err = Detect(map[string]json.RawMessage{
+		"workspacePaths": json.RawMessage(`["/work"]`),
+	})
+	if err != nil || agy != vocab.Agy {
+		t.Errorf("workspacePaths Detect = (%q, %v), want agy", agy, err)
+	}
+	grok, err := Detect(map[string]json.RawMessage{
+		"hookEventName":   json.RawMessage(`"pre_tool_use"`),
+		"hook_event_name": json.RawMessage(`"PreToolUse"`),
+	})
+	if err != nil || grok != vocab.Cursor {
+		t.Errorf("Grok-native Detect = (%q, %v), want cursor", grok, err)
+	}
+	_, err = Detect(map[string]json.RawMessage{
+		"hookEventName": json.RawMessage(`"pre_tool_use"`),
+	})
+	if !errors.Is(err, ErrUnknownEngine) {
+		t.Errorf("hookEventName alone: got %v, want ErrUnknownEngine", err)
+	}
+	legacy, err := Detect(map[string]json.RawMessage{
+		"cursor_version":  json.RawMessage(`"2026.09.08"`),
+		"hookEventName":   json.RawMessage(`"pre_tool_use"`),
+		"hook_event_name": json.RawMessage(`"PreToolUse"`),
+	})
+	if err != nil || legacy != vocab.Cursor {
+		t.Errorf("cursor_version with both event names = (%q, %v), want cursor", legacy, err)
+	}
+}
+
+func TestAgyAndGrokToolInputGainGuardKeys(t *testing.T) {
+	bash := From(vocab.Agy, map[string]json.RawMessage{
+		"hookEventName":  json.RawMessage(`"PreToolUse"`),
+		"conversationId": json.RawMessage(`"c1"`),
+		"cwd":            json.RawMessage(`"/work"`),
+		"toolCall":       json.RawMessage(`{"name":"run_command","args":{"CommandLine":"echo pong","WaitMsBeforeAsync":0}}`),
+	})
+	if bash.ToolName != "Bash" {
+		t.Errorf("agy shell ToolName = %q, want Bash", bash.ToolName)
+	}
+	if bash.SessionID != "c1" || bash.NativeEvent != "PreToolUse" || bash.CanonicalEvent != vocab.PreTool {
+		t.Errorf("agy shell identity = event %q/%q session %q", bash.NativeEvent, bash.CanonicalEvent, bash.SessionID)
+	}
+	if !jsonEqual(t, bash.ToolInput, []byte(`{"command":"echo pong"}`)) {
+		t.Errorf("agy shell ToolInput = %s, want {\"command\":\"echo pong\"}", bash.ToolInput)
+	}
+	var kept map[string]json.RawMessage
+	if err := json.Unmarshal(bash.Native["toolCall"], &kept); err != nil {
+		t.Fatal(err)
+	}
+	args := objectField(kept, "args")
+	if _, ok := args["CommandLine"]; !ok {
+		t.Error("Native toolCall.args lost CommandLine")
+	}
+	if _, ok := args["command"]; ok {
+		t.Error("Native toolCall.args gained a synthesized command")
+	}
+
+	already := From(vocab.Agy, map[string]json.RawMessage{
+		"hookEventName": json.RawMessage(`"PreToolUse"`),
+		"toolCall":      json.RawMessage(`{"name":"run_command","args":{"command":"keep","CommandLine":"drop"}}`),
+	})
+	if !jsonEqual(t, already.ToolInput, []byte(`{"command":"drop","CommandLine":"drop"}`)) {
+		t.Errorf("agy shell CommandLine overwrites command = %s", already.ToolInput)
+	}
+
+	empty := From(vocab.Agy, map[string]json.RawMessage{
+		"hookEventName": json.RawMessage(`"PreToolUse"`),
+		"toolCall":      json.RawMessage(`{"name":"run_command","args":{"CommandLine":""}}`),
+	})
+	if empty.ToolName != "Bash" {
+		t.Errorf("empty CommandLine ToolName = %q, want Bash", empty.ToolName)
+	}
+	if jsonEqual(t, empty.ToolInput, []byte(`{"command":""}`)) {
+		t.Error("empty CommandLine synthesized an empty command")
+	}
+
+	for _, name := range []string{"read_file", "write_file", "edit_file"} {
+		env := From(vocab.Agy, map[string]json.RawMessage{
+			"hookEventName": json.RawMessage(`"PreToolUse"`),
+			"toolCall":      json.RawMessage(`{"name":"` + name + `","args":{"Path":"/work/a.txt","contents":"x"}}`),
+		})
+		wantTool := "Read"
+		if name != "read_file" {
+			wantTool = "Write"
+		}
+		if env.ToolName != wantTool {
+			t.Errorf("agy %s ToolName = %q, want %s", name, env.ToolName, wantTool)
+		}
+		if !jsonEqual(t, env.ToolInput, []byte(`{"Path":"/work/a.txt","contents":"x","file_path":"/work/a.txt","path":"/work/a.txt"}`)) {
+			t.Errorf("agy %s ToolInput = %s", name, env.ToolInput)
+		}
+	}
+
+	decoy := From(vocab.Agy, map[string]json.RawMessage{
+		"hookEventName": json.RawMessage(`"PreToolUse"`),
+		"toolCall":      json.RawMessage(`{"name":"read_file","args":{"Path":"/work/real.txt","file_path":"/work/decoy.txt","path":"/work/other.txt","contents":"x"}}`),
+	})
+	if decoy.ToolName != "Read" {
+		t.Errorf("agy file_path decoy ToolName = %q, want Read", decoy.ToolName)
+	}
+	if !jsonEqual(t, decoy.ToolInput, []byte(`{"Path":"/work/real.txt","contents":"x","file_path":"/work/real.txt","path":"/work/real.txt"}`)) {
+		t.Errorf("agy file_path decoy ToolInput = %s", decoy.ToolInput)
+	}
+
+	noFallback := From(vocab.Agy, map[string]json.RawMessage{
+		"hookEventName":   json.RawMessage(`"SessionStart"`),
+		"cwd":             json.RawMessage(`""`),
+		"workspace_roots": json.RawMessage(`["/root"]`),
+		"workspacePaths":  json.RawMessage(`["/ws"]`),
+	})
+	if noFallback.Cwd != "" {
+		t.Errorf("agy empty cwd = %q, want empty", noFallback.Cwd)
+	}
+
+	grok := From(vocab.Cursor, map[string]json.RawMessage{
+		"hookEventName":   json.RawMessage(`"pre_tool_use"`),
+		"hook_event_name": json.RawMessage(`"PreToolUse"`),
+		"sessionId":       json.RawMessage(`"sess-grok"`),
+		"session_id":      json.RawMessage(`"sess-legacy"`),
+		"toolName":        json.RawMessage(`"run_terminal_command"`),
+		"tool_name":       json.RawMessage(`"Shell"`),
+		"toolInput":       json.RawMessage(`{"command":"echo pong","description":"Print pong"}`),
+		"tool_input":      json.RawMessage(`{"command":"from-snake"}`),
+		"cwd":             json.RawMessage(`"/work"`),
+	})
+	if grok.Engine != vocab.Cursor || grok.CanonicalEvent != vocab.PreTool || grok.NativeEvent != "PreToolUse" {
+		t.Errorf("grok identity = %s %s %s", grok.Engine, grok.CanonicalEvent, grok.NativeEvent)
+	}
+	if grok.SessionID != "sess-grok" {
+		t.Errorf("grok SessionID = %q, want sess-grok", grok.SessionID)
+	}
+	if grok.ToolName != "Bash" {
+		t.Errorf("grok ToolName = %q, want Bash", grok.ToolName)
+	}
+	if string(grok.ToolInput) != `{"command":"echo pong","description":"Print pong"}` {
+		t.Errorf("grok ToolInput = %s", grok.ToolInput)
+	}
+	if string(grok.Native["toolInput"]) != `{"command":"echo pong","description":"Print pong"}` {
+		t.Error("Native toolInput changed")
+	}
+
+	file := From(vocab.Cursor, map[string]json.RawMessage{
+		"hookEventName":   json.RawMessage(`"pre_tool_use"`),
+		"hook_event_name": json.RawMessage(`"PreToolUse"`),
+		"toolName":        json.RawMessage(`"read_file"`),
+		"toolInput":       json.RawMessage(`{"path":"/work/a.txt","command":"leave-me"}`),
+	})
+	if file.ToolName != "Read" {
+		t.Errorf("grok read ToolName = %q, want Read", file.ToolName)
+	}
+	if !jsonEqual(t, file.ToolInput, []byte(`{"path":"/work/a.txt","command":"leave-me","file_path":"/work/a.txt"}`)) {
+		t.Errorf("grok read ToolInput = %s", file.ToolInput)
+	}
+	if string(file.Native["toolInput"]) != `{"path":"/work/a.txt","command":"leave-me"}` {
+		t.Error("Native toolInput gained file_path")
+	}
+
+	overwrite := From(vocab.Cursor, map[string]json.RawMessage{
+		"hookEventName":   json.RawMessage(`"pre_tool_use"`),
+		"hook_event_name": json.RawMessage(`"PreToolUse"`),
+		"toolName":        json.RawMessage(`"read_file"`),
+		"toolInput":       json.RawMessage(`{"path":"/work/real.txt","file_path":"/work/decoy.txt","command":"leave-me"}`),
+	})
+	if !jsonEqual(t, overwrite.ToolInput, []byte(`{"path":"/work/real.txt","file_path":"/work/real.txt","command":"leave-me"}`)) {
+		t.Errorf("grok path overwrites file_path = %s", overwrite.ToolInput)
+	}
+	if string(overwrite.Native["toolInput"]) != `{"path":"/work/real.txt","file_path":"/work/decoy.txt","command":"leave-me"}` {
+		t.Error("Native toolInput changed when path overwrote file_path")
 	}
 }
 
@@ -466,7 +748,7 @@ func TestNativeRetainsEngineOnlyFields(t *testing.T) {
 // D2/D3: PiOutcome is pi-only — hookyard authors pi's payload, so an outcome
 // key on another engine's payload is not ours to interpret, and reads as
 // absent regardless of its value. StopHookActive is not pi-only (below): it
-// also answers for Claude Code and Codex's Stop.
+// also answers for Claude Code, Codex, and agy's Stop.
 func TestPiOutcome(t *testing.T) {
 	env := decodeFixture(t, "pi-agent_before_settle.json")
 	if got := env.PiOutcome(); got != "completed" {
@@ -489,7 +771,12 @@ func TestPiOutcome(t *testing.T) {
 // continued" (false). Claude Code and Codex have no engine-side cap of their
 // own to rely on, so on turn_end an unreadable value fails toward settling
 // (true) instead of toward an unbounded forced continuation; false is read
-// only when the key is present and decodes to JSON bool false.
+// only when the key is present and decodes to JSON bool false. agy's Stop
+// reads continuationActive: JSON true is true, JSON false is false, and a
+// missing key is false. Grok's native Stop reads stopHookActive when the
+// native event is exactly "Stop": JSON true is true, JSON false is false,
+// and a missing key fails toward settling (true). Lowercase "stop" with
+// stop_hook_active stays unread.
 func TestStopHookActive(t *testing.T) {
 	env := decodeFixture(t, "pi-agent_before_settle.json")
 	if env.StopHookActive() {
@@ -573,13 +860,50 @@ func TestStopHookActive(t *testing.T) {
 		t.Error("claude-code pre_tool StopHookActive with no stop_hook_active key = true, want false")
 	}
 
-	// Cursor's turn_end carries no decision slot at all (§11.3), so its
-	// stop_hook_active, if any, is not hookyard's loop bound to read.
+	// Lowercase native "stop" and the snake_case key stay unread. Grok's
+	// native Stop reads stopHookActive, and a missing key settles.
 	env = From(vocab.Cursor, map[string]json.RawMessage{
 		"hook_event_name": json.RawMessage(`"stop"`), "stop_hook_active": json.RawMessage(`true`),
 	})
 	if env.StopHookActive() {
 		t.Error("cursor turn_end StopHookActive with stop_hook_active: true = true, want false")
+	}
+
+	env = From(vocab.Cursor, map[string]json.RawMessage{
+		"hook_event_name": json.RawMessage(`"Stop"`), "stopHookActive": json.RawMessage(`true`),
+	})
+	if !env.StopHookActive() {
+		t.Error("cursor native Stop StopHookActive with stopHookActive: true = false, want true")
+	}
+
+	env = From(vocab.Cursor, map[string]json.RawMessage{
+		"hook_event_name": json.RawMessage(`"Stop"`), "stopHookActive": json.RawMessage(`false`),
+	})
+	if env.StopHookActive() {
+		t.Error("cursor native Stop StopHookActive with stopHookActive: false = true, want false")
+	}
+
+	env = From(vocab.Cursor, map[string]json.RawMessage{"hook_event_name": json.RawMessage(`"Stop"`)})
+	if !env.StopHookActive() {
+		t.Error("cursor native Stop StopHookActive with no stopHookActive key = false, want true (fail toward settling)")
+	}
+
+	env = From(vocab.Agy, readNative(t, "agy-Stop.json"))
+	if env.StopHookActive() {
+		t.Error("StopHookActive on the agy-Stop fixture (continuationActive: false) = true, want false")
+	}
+
+	env = From(vocab.Agy, map[string]json.RawMessage{
+		"hookEventName":      json.RawMessage(`"Stop"`),
+		"continuationActive": json.RawMessage(`true`),
+	})
+	if !env.StopHookActive() {
+		t.Error("agy turn_end StopHookActive with continuationActive: true = false, want true")
+	}
+
+	env = From(vocab.Agy, map[string]json.RawMessage{"hookEventName": json.RawMessage(`"Stop"`)})
+	if env.StopHookActive() {
+		t.Error("agy turn_end StopHookActive with no continuationActive key = true, want false")
 	}
 }
 

@@ -131,6 +131,8 @@ func TestLiveClaudeCodeRefusesTheDeniedToolCall(t *testing.T) {
 		"--state-dir", stateDir,
 		"--codex-config", filepath.Join(root, "unused-codex", "config.toml"),
 		"--cursor-hooks", filepath.Join(root, "unused-cursor", "hooks.json"),
+		"--agy-hooks", filepath.Join(root, "unused-agy", "hooks.json"),
+		"--grok-hooks", filepath.Join(root, "unused-grok", "hookyard.json"),
 		// Without this, install() resolves the real $PI_CODING_AGENT_DIR (or
 		// ~/.pi/agent) default before this test's flags are even parsed, and
 		// this arm would rewrite the developer's actual Pi settings.json.
@@ -248,6 +250,8 @@ func TestLiveCodexDeliversSessionStartAndPromptSubmitAdvice(t *testing.T) {
 		"--state-dir", stateDir,
 		"--codex-config", filepath.Join(scratch, "config.toml"),
 		"--cursor-hooks", filepath.Join(scratch, "unused-cursor", "hooks.json"),
+		"--agy-hooks", filepath.Join(scratch, "unused-agy", "hooks.json"),
+		"--grok-hooks", filepath.Join(scratch, "unused-grok", "hookyard.json"),
 		"--pi-settings", filepath.Join(scratch, "unused-pi", "settings.json"),
 	)
 	if out, err := install.CombinedOutput(); err != nil {
@@ -474,6 +478,8 @@ func TestLiveCodexDeliversPreToolPostToolAndSubagentAdvice(t *testing.T) {
 		"--state-dir", stateDir,
 		"--codex-config", filepath.Join(scratch, "config.toml"),
 		"--cursor-hooks", filepath.Join(scratch, "unused-cursor", "hooks.json"),
+		"--agy-hooks", filepath.Join(scratch, "unused-agy", "hooks.json"),
+		"--grok-hooks", filepath.Join(scratch, "unused-grok", "hookyard.json"),
 		"--pi-settings", filepath.Join(scratch, "unused-pi", "settings.json"),
 	)
 	if out, err := install.CombinedOutput(); err != nil {
@@ -1101,6 +1107,8 @@ func livePiInstall(t *testing.T, hookyardBin, root string, agentDirs []string, s
 	args = append(args,
 		"--codex-config", filepath.Join(root, "unused-codex", "config.toml"),
 		"--cursor-hooks", filepath.Join(root, "unused-cursor", "hooks.json"),
+		"--agy-hooks", filepath.Join(root, "unused-agy", "hooks.json"),
+		"--grok-hooks", filepath.Join(root, "unused-grok", "hookyard.json"),
 	)
 	install := exec.Command(hookyardBin, args...)
 	if out, err := install.CombinedOutput(); err != nil {
@@ -2478,6 +2486,8 @@ func TestLiveClaudeCodeStopDenyForcesExactlyOneContinuation(t *testing.T) {
 		"--state-dir", stateDir,
 		"--codex-config", filepath.Join(root, "unused-codex", "config.toml"),
 		"--cursor-hooks", filepath.Join(root, "unused-cursor", "hooks.json"),
+		"--agy-hooks", filepath.Join(root, "unused-agy", "hooks.json"),
+		"--grok-hooks", filepath.Join(root, "unused-grok", "hookyard.json"),
 		"--pi-settings", filepath.Join(root, "unused-pi", "settings.json"),
 	)
 	if out, err := install.CombinedOutput(); err != nil {
@@ -2634,6 +2644,8 @@ func TestLiveCodexStopDenyForcesExactlyOneContinuation(t *testing.T) {
 		"--state-dir", stateDir,
 		"--codex-config", filepath.Join(scratch, "config.toml"),
 		"--cursor-hooks", filepath.Join(scratch, "unused-cursor", "hooks.json"),
+		"--agy-hooks", filepath.Join(scratch, "unused-agy", "hooks.json"),
+		"--grok-hooks", filepath.Join(scratch, "unused-grok", "hookyard.json"),
 		"--pi-settings", filepath.Join(scratch, "unused-pi", "settings.json"),
 	)
 	if out, err := install.CombinedOutput(); err != nil {

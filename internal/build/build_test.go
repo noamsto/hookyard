@@ -698,3 +698,195 @@ func TestLauncherExitsCleanlyWhenTheBinaryIsMissing(t *testing.T) {
 		t.Errorf("got stdout %q, want none", out)
 	}
 }
+
+// agyDenyScript saves stdin to an absolute file under the temp dir, prints
+// the deny verdict, and exits 0. The unit test does not run it; the live
+// probe builds the same manifest.
+func agyDenyScript(capture string) string {
+	return fmt.Sprintf(`#!/bin/sh
+cat > %q
+printf '%%s' '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"hookyard probe deny"}}'
+exit 0
+`, capture)
+}
+
+const agyManifestBody = `{"handlers":[{"id":"deny","exec":"handlers/deny.sh","events":["pre_tool"],"engines":["agy"]}]}`
+
+func setupAgyPlugin(t *testing.T) (root, manifestPath, binaryPath string) {
+	t.Helper()
+	root = t.TempDir()
+	writeFile(t, filepath.Join(root, "handlers", "deny.sh"), []byte(agyDenyScript(filepath.Join(root, "stdin.json"))), 0o755)
+	manifestPath = filepath.Join(t.TempDir(), "hookyard.json")
+	writeFile(t, manifestPath, []byte(agyManifestBody), 0o644)
+	binaryPath = filepath.Join(t.TempDir(), "fake-hookyard")
+	writeFile(t, binaryPath, []byte("fake-binary"), 0o755)
+	return root, manifestPath, binaryPath
+}
+
+func TestBuildAgy(t *testing.T) {
+	t.Run("fresh out dir", func(t *testing.T) {
+		root, manifestPath, binaryPath := setupAgyPlugin(t)
+		if err := Build(vocab.Agy, Options{
+			Manifests: []string{manifestPath},
+			Out:       root,
+			Name:      "hookyard-probe",
+			Binary:    binaryPath,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		matcher, command := agyPreToolCommand(t, filepath.Join(root, "hooks.json"))
+		if matcher != "*" {
+			t.Errorf("matcher = %q, want *", matcher)
+		}
+		const want = `./bin/hookyard route --registered-for agy --event pre_tool --plugin-root "$PLUGIN_ROOT"`
+		if command != want {
+			t.Errorf("command = %q, want %q", command, want)
+		}
+		if !strings.Contains(command, "--event pre_tool") || !strings.Contains(command, `--plugin-root "$PLUGIN_ROOT"`) {
+			t.Errorf("command %q missing --event pre_tool or --plugin-root \"$PLUGIN_ROOT\"", command)
+		}
+		if !strings.Contains(command, "./bin/hookyard") {
+			t.Errorf("command %q does not use ./bin/hookyard", command)
+		}
+		if strings.Contains(command, "CLAUDE_PLUGIN_ROOT") || strings.Contains(command, "${CLAUDE_PLUGIN_ROOT}") {
+			t.Errorf("command %q uses CLAUDE_PLUGIN_ROOT", command)
+		}
+
+		gotPlugin, err := os.ReadFile(filepath.Join(root, "plugin.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		const wantPlugin = "{\"name\":\"hookyard-probe\"}\n"
+		if string(gotPlugin) != wantPlugin {
+			t.Errorf("plugin.json = %q, want %q", gotPlugin, wantPlugin)
+		}
+		for _, rel := range []string{
+			filepath.Join(".antigravity-plugin", "plugin.json"),
+			filepath.Join(".gemini-plugin", "plugin.json"),
+			filepath.Join("hooks", "hooks.json"),
+		} {
+			if _, err := os.Lstat(filepath.Join(root, rel)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s exists or could not be statted: %v", rel, err)
+			}
+		}
+
+		table, err := os.ReadFile(filepath.Join(root, manifest.PluginTablePath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(table), `"id":"deny"`) || !strings.Contains(string(table), `"agy"`) {
+			t.Errorf("table = %s", table)
+		}
+		binPath := filepath.Join(root, "bin", fmt.Sprintf("hookyard-%s-%s", runtime.GOOS, runtime.GOARCH))
+		gotBinary, err := os.ReadFile(binPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(gotBinary) != "fake-binary" {
+			t.Errorf("bundled binary = %q, want fake-binary", gotBinary)
+		}
+		info, err := os.Stat(filepath.Join(root, "bin", "hookyard"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o755 {
+			t.Errorf("launcher mode = %o, want 755", info.Mode().Perm())
+		}
+	})
+
+	t.Run("existing plugin.json is left untouched", func(t *testing.T) {
+		root, manifestPath, binaryPath := setupAgyPlugin(t)
+		existing := []byte("{\"name\":\"mine\",\"description\":\"x\"}\n")
+		writeFile(t, filepath.Join(root, "plugin.json"), existing, 0o644)
+		if err := Build(vocab.Agy, Options{
+			Manifests: []string{manifestPath},
+			Out:       root,
+			Binary:    binaryPath,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(root, "plugin.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, existing) {
+			t.Errorf("plugin.json changed: got %s, want %s", got, existing)
+		}
+	})
+
+	t.Run("antigravity marker blocks a second plugin.json", func(t *testing.T) {
+		root, manifestPath, binaryPath := setupAgyPlugin(t)
+		marker := filepath.Join(root, ".antigravity-plugin", "plugin.json")
+		existing := []byte("{\"name\":\"mine\"}\n")
+		writeFile(t, marker, existing, 0o644)
+		if err := Build(vocab.Agy, Options{
+			Manifests: []string{manifestPath},
+			Out:       root,
+			Binary:    binaryPath,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(marker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, existing) {
+			t.Errorf("marker changed: got %s, want %s", got, existing)
+		}
+		if _, err := os.Lstat(filepath.Join(root, "plugin.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("plugin.json was written beside an existing marker: %v", err)
+		}
+	})
+
+	t.Run("name required when no marker exists", func(t *testing.T) {
+		root, manifestPath, binaryPath := setupAgyPlugin(t)
+		err := Build(vocab.Agy, Options{Manifests: []string{manifestPath}, Out: root, Binary: binaryPath})
+		requireErrorAndNothingWritten(t, root, err)
+		if !strings.Contains(err.Error(), "--name is required") {
+			t.Errorf("got %v, want an error about --name", err)
+		}
+	})
+
+	t.Run("commands are refused", func(t *testing.T) {
+		root, manifestPath, binaryPath := setupAgyPlugin(t)
+		body := agyManifestBody[:len(agyManifestBody)-1] +
+			`,"commands":[{"name":"aeye","description":"open","exec":"scripts/aeye"}]}`
+		writeFile(t, manifestPath, []byte(body), 0o644)
+		writeFile(t, filepath.Join(root, "scripts", "aeye"), []byte("#!/bin/sh\n"), 0o755)
+		err := Build(vocab.Agy, Options{Manifests: []string{manifestPath}, Out: root, Name: "hookyard-probe", Binary: binaryPath})
+		requireErrorAndNothingWritten(t, root, err)
+		if !strings.Contains(err.Error(), "commands are supported only") {
+			t.Errorf("got %v, want an error refusing commands", err)
+		}
+	})
+}
+
+func agyPreToolCommand(t *testing.T, path string) (matcher, command string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &root); err != nil {
+		t.Fatalf("hooks.json: %v", err)
+	}
+	var events map[string]json.RawMessage
+	if err := json.Unmarshal(root["hookyard"], &events); err != nil {
+		t.Fatalf("hookyard: %v", err)
+	}
+	var groups []struct {
+		Matcher string `json:"matcher"`
+		Hooks   []struct {
+			Command string `json:"command"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(events["PreToolUse"], &groups); err != nil {
+		t.Fatalf("PreToolUse: %v", err)
+	}
+	if len(groups) != 1 || len(groups[0].Hooks) != 1 {
+		t.Fatalf("PreToolUse groups = %+v", groups)
+	}
+	return groups[0].Matcher, groups[0].Hooks[0].Command
+}

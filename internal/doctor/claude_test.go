@@ -39,7 +39,13 @@ func writeFile(t *testing.T, path string, raw []byte) string {
 // — which is the expected state now that hookyard does not write it.
 func claudePaths(t *testing.T, flags ...string) Paths {
 	t.Helper()
-	return Paths{ClaudeConfigDir: t.TempDir(), ClaudeSettingsFlags: flags}
+	hooks := t.TempDir()
+	return Paths{
+		ClaudeConfigDir:     t.TempDir(),
+		ClaudeSettingsFlags: flags,
+		AgyHooks:            filepath.Join(hooks, "agy-hooks.json"),
+		GrokHooks:           filepath.Join(hooks, "grok-hooks.json"),
+	}
 }
 
 func TestClaudeRegistrationPassesOffTheLauncherOverlay(t *testing.T) {
@@ -77,6 +83,8 @@ func TestClaudeRegistrationFailsOnAStaleMarkerInSettingsJSON(t *testing.T) {
 	f := claudeRegistration(resolveClaudeSources(Paths{
 		ClaudeConfigDir:     configDir,
 		ClaudeSettingsFlags: []string{overlay},
+		AgyHooks:            filepath.Join(t.TempDir(), "agy-hooks.json"),
+		GrokHooks:           filepath.Join(t.TempDir(), "grok-hooks.json"),
 	}, t.TempDir()))
 	if f.Status != Fail {
 		t.Fatalf("status = %v, want Fail; detail=%q", f.Status, f.Detail)
@@ -177,6 +185,8 @@ func TestClaudeHooksEnabledReadsEverySource(t *testing.T) {
 	f := claudeHooksEnabled(resolveClaudeSources(Paths{
 		ClaudeConfigDir:     configDir,
 		ClaudeSettingsFlags: []string{overlay},
+		AgyHooks:            filepath.Join(root, "agy-hooks.json"),
+		GrokHooks:           filepath.Join(root, "grok-hooks.json"),
 	}, t.TempDir()))
 	if f.Status != Fail {
 		t.Fatalf("status = %v, want Fail; detail=%q", f.Status, f.Detail)
@@ -204,7 +214,7 @@ func TestClaudeHooksEnabledReadsTheCheckout(t *testing.T) {
 	dir := filepath.Join(root, "project")
 	project := writeFile(t, filepath.Join(dir, ".claude", "settings.json"), []byte(`{"disableAllHooks":true}`))
 
-	f := claudeHooksEnabled(resolveClaudeSources(Paths{ClaudeConfigDir: configDir}, dir))
+	f := claudeHooksEnabled(resolveClaudeSources(Paths{ClaudeConfigDir: configDir, AgyHooks: filepath.Join(root, "agy-hooks.json"), GrokHooks: filepath.Join(root, "grok-hooks.json")}, dir))
 	if f.Status != Fail {
 		t.Fatalf("status = %v, want Fail; detail=%q", f.Status, f.Detail)
 	}
@@ -222,7 +232,7 @@ func TestClaudeHooksEnabledReadsLocalCheckoutSettings(t *testing.T) {
 	dir := filepath.Join(root, "project")
 	local := writeFile(t, filepath.Join(dir, ".claude", "settings.local.json"), []byte(`{"disableAllHooks":true}`))
 
-	f := claudeHooksEnabled(resolveClaudeSources(Paths{ClaudeConfigDir: configDir}, dir))
+	f := claudeHooksEnabled(resolveClaudeSources(Paths{ClaudeConfigDir: configDir, AgyHooks: filepath.Join(root, "agy-hooks.json"), GrokHooks: filepath.Join(root, "grok-hooks.json")}, dir))
 	if f.Status != Fail {
 		t.Fatalf("status = %v, want Fail; detail=%q", f.Status, f.Detail)
 	}
@@ -243,6 +253,8 @@ func TestClaudeHooksEnabledDropsTheOverlayDisclaimer(t *testing.T) {
 	f := claudeHooksEnabled(resolveClaudeSources(Paths{
 		ClaudeConfigDir:     configDir,
 		ClaudeSettingsFlags: []string{overlay},
+		AgyHooks:            filepath.Join(root, "agy-hooks.json"),
+		GrokHooks:           filepath.Join(root, "grok-hooks.json"),
 	}, t.TempDir()))
 	if f.Status != Pass {
 		t.Fatalf("status = %v, want Pass; detail=%q", f.Status, f.Detail)
@@ -298,7 +310,13 @@ func TestClaudeScansFollowTheOverlay(t *testing.T) {
 	overlay := writeFile(t, filepath.Join(root, "overlay.json"),
 		claudeOverlayJSON(t, routedCommand(router, vocab.ClaudeCode, stateDir)))
 
-	p := Paths{ClaudeConfigDir: configDir, ClaudeSettingsFlags: []string{overlay}}
+	hooks := t.TempDir()
+	p := Paths{
+		ClaudeConfigDir:     configDir,
+		ClaudeSettingsFlags: []string{overlay},
+		AgyHooks:            filepath.Join(hooks, "agy-hooks.json"),
+		GrokHooks:           filepath.Join(hooks, "grok-hooks.json"),
+	}
 	c := resolveClaudeSources(p, t.TempDir())
 
 	f := claudeRouterPath(c)
@@ -345,7 +363,14 @@ func TestOtherEnginesFindingsAreUnchanged(t *testing.T) {
 	piAgentDir := filepath.Join(root, "pi", "agent")
 	piSettings, piBridge := piConfig(t, piAgentDir, routedCommand(router, vocab.Pi, stateDir))
 
-	p := Paths{CodexHome: codexHome, CursorHome: cursorHome, PiAgentDir: piAgentDir}
+	hooks := t.TempDir()
+	p := Paths{
+		CodexHome:  codexHome,
+		CursorHome: cursorHome,
+		PiAgentDir: piAgentDir,
+		AgyHooks:   filepath.Join(hooks, "agy-hooks.json"),
+		GrokHooks:  filepath.Join(hooks, "grok-hooks.json"),
+	}
 
 	want := []Finding{
 		{Engine: vocab.Codex, Check: "workspace trust", Status: Unknown, Detail: "no codex on PATH to check for workspace trust"},

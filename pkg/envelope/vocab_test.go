@@ -14,7 +14,7 @@ func TestReexportedVocabMatchesInternal(t *testing.T) {
 	if !slices.Equal(CanonicalEvents(), vocab.CanonicalEvents) {
 		t.Errorf("CanonicalEvents() = %v, want %v", CanonicalEvents(), vocab.CanonicalEvents)
 	}
-	if ClaudeCode != vocab.ClaudeCode || Codex != vocab.Codex || Cursor != vocab.Cursor || Pi != vocab.Pi {
+	if ClaudeCode != vocab.ClaudeCode || Codex != vocab.Codex || Cursor != vocab.Cursor || Pi != vocab.Pi || Agy != vocab.Agy {
 		t.Error("engine constants drifted from internal/vocab")
 	}
 	if SessionStart != vocab.SessionStart || TurnEnd != vocab.TurnEnd || PreTool != vocab.PreTool {
@@ -28,7 +28,10 @@ func TestReexportedVocabMatchesInternal(t *testing.T) {
 	if got, ok := EngineForProcess("claude"); !ok || got != ClaudeCode {
 		t.Errorf(`EngineForProcess("claude") = (%q, %v), want (%q, true)`, got, ok, ClaudeCode)
 	}
-	if got := ProcessNames(Cursor); !slices.Equal(got, []string{"cursor-agent"}) {
-		t.Errorf("ProcessNames(Cursor) = %v, want [cursor-agent]", got)
+	if got := ProcessNames(Cursor); !slices.Equal(got, []string{"cursor-agent", "grok"}) {
+		t.Errorf("ProcessNames(Cursor) = %v, want [cursor-agent grok]", got)
+	}
+	if got := ProcessNames(Agy); !slices.Equal(got, []string{"agy"}) {
+		t.Errorf("ProcessNames(Agy) = %v, want [agy]", got)
 	}
 }

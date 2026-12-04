@@ -1,0 +1,26 @@
+{
+  "hookEventName": "pre_tool_use",
+  "sessionId": "a0c5407d-2351-4223-8957-79a87a99e466",
+  "cwd": "/tmp/tmp.PQrkPpE0KM/grok",
+  "workspaceRoot": "/tmp/tmp.PQrkPpE0KM/grok",
+  "timestamp": "2026-12-03T20:57:42.657328155+00:00",
+  "transcriptPath": "<PROBE>",
+  "permissionMode": "auto",
+  "toolName": "run_terminal_command",
+  "toolUseId": "call-f38d9235-9b7f-4abb-ae8c-7f1a3aad8e92-0\nfc_14731beb-92a1-9b46-a466-c7a0e48c30b6_0",
+  "toolInput": {
+    "command": "echo pong",
+    "description": "Print pong"
+  },
+  "toolInputTruncated": false,
+  "hook_event_name": "PreToolUse",
+  "session_id": "a0c5407d-2351-4223-8957-79a87a99e466",
+  "transcript_path": "<PROBE>",
+  "permission_mode": "auto",
+  "tool_name": "run_terminal_command",
+  "tool_input": {
+    "command": "echo pong",
+    "description": "Print pong"
+  },
+  "tool_use_id": "call-f38d9235-9b7f-4abb-ae8c-7f1a3aad8e92-0\nfc_14731beb-92a1-9b46-a466-c7a0e48c30b6_0"
+}

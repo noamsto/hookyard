@@ -67,7 +67,9 @@
               manifests = [(mkManifest "a-${name}") (mkManifest "b-${name}")];
               codexConfig = "/build/hookyard-check-${name}/config.toml";
               cursorHooks = "/build/hookyard-check-${name}/hooks.json";
-              # Unlike the other three destinations, Pi's writer lands a
+              agyHooks = "/build/hookyard-check-${name}/agy-hooks.json";
+              grokHooks = "/build/hookyard-check-${name}/grok-hooks.json";
+              # Unlike the other destinations, Pi's writer lands a
               # second artifact beside the settings file — the bridge, at
               # <dir>/bin/hookyard-bridge.ts — so the scratch target needs a
               # writable directory under it, not just a writable file.
@@ -484,12 +486,17 @@
     ${e2e.cfg.programs.hookyard.installCommand}
     if ! ${pkgs.jq}/bin/jq -e --slurpfile w ${witnessFile} '
           .complete == true
+          and .schema == 3
           and .schema      == $w[0].schema
           and .manifests   == $w[0].manifests
           and .routerPath  == $w[0].routerPath
           and .stateDir    == $w[0].stateDir
           and .codexConfig == $w[0].codexConfig
           and .cursorHooks == $w[0].cursorHooks
+          and .agyHooks    == $w[0].agyHooks
+          and .grokHooks   == $w[0].grokHooks
+          and (has("agyHooks") and has("grokHooks"))
+          and ($w[0] | has("agyHooks") and has("grokHooks"))
           and .piSettings  == $w[0].piSettings
           and .hookyard    == $w[0].hookyard
         ' /build/hookyard-check-e2e/state/install.json >/dev/null; then

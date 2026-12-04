@@ -18,9 +18,10 @@ const (
 	Codex      Engine = "codex"
 	Cursor     Engine = "cursor"
 	Pi         Engine = "pi"
+	Agy        Engine = "agy"
 )
 
-var Engines = []Engine{ClaudeCode, Codex, Cursor, Pi}
+var Engines = []Engine{ClaudeCode, Codex, Cursor, Pi, Agy}
 
 func ParseEngine(s string) (Engine, error) {
 	for _, e := range Engines {
@@ -44,8 +45,11 @@ func engineNames() []string {
 var processNames = map[Engine][]string{
 	ClaudeCode: {"claude"},
 	Codex:      {"codex"},
-	Cursor:     {"cursor-agent"},
-	Pi:         {"pi", "node"},
+	// cursor-agent is the comm live panes show and the historical CLI name.
+	// grok is the other argv0 of the same binary, so it stays on this engine.
+	Cursor: {"cursor-agent", "grok"},
+	Pi:     {"pi", "node"},
+	Agy:    {"agy"},
 }
 
 // ProcessNames returns the process names engine e runs under, CLI name first.
@@ -127,6 +131,16 @@ var nativeEvents = map[Engine]map[string]string{
 		// run. Read off the 0.87.0 binary. pi's per-turn turn_end stays
 		// reachable as the engine-scoped pi:turn_end (PiCatalog, below).
 		TurnEnd: "agent_before_settle",
+	},
+	// agy 1.5.22's config spelling is the payload spelling. The first captured
+	// turn wrote seven PreInvocation logs, so that event is per model call,
+	// not per user prompt: prompt_submit stays unmapped and agy:PreInvocation
+	// is not registered. agy has no compact event, so pre_compact is unmapped.
+	Agy: {
+		SessionStart: "SessionStart",
+		PreTool:      "PreToolUse",
+		PostTool:     "PostToolUse",
+		TurnEnd:      "Stop",
 	},
 }
 
@@ -260,6 +274,11 @@ var nativeTools = map[Engine]map[string]string{
 	// whose own description for find is "Search for files by glob pattern."
 	Pi: {
 		"Read": "read", "Write": "write", "Bash": "bash", "Grep": "grep", "Glob": "find",
+	},
+	// agy has no grep or glob tool. edit_file is inbound only, so it is not
+	// an outbound value here: a Write match emits write_file alone.
+	Agy: {
+		"Read": "read_file", "Write": "write_file", "Bash": "run_command",
 	},
 }
 

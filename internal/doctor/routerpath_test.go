@@ -250,6 +250,8 @@ func TestRunUsesTheSingleRecoveredStateDir(t *testing.T) {
 		CodexHome:       filepath.Join(root, "codex"),
 		CursorHome:      filepath.Join(root, "cursor"),
 		PiAgentDir:      filepath.Join(root, "pi"),
+		AgyHooks:        filepath.Join(root, "agy-hooks.json"),
+		GrokHooks:       filepath.Join(root, "grok-hooks.json"),
 	}
 	f := enforcementFinding(t, Run(p, root))
 	if f.Status != Pass {
@@ -275,6 +277,8 @@ func TestRunExplicitStateDirBeatsARecoveredOne(t *testing.T) {
 		CodexHome:       filepath.Join(root, "codex"),
 		CursorHome:      filepath.Join(root, "cursor"),
 		PiAgentDir:      filepath.Join(root, "pi"),
+		AgyHooks:        filepath.Join(root, "agy-hooks.json"),
+		GrokHooks:       filepath.Join(root, "grok-hooks.json"),
 		StateDir:        explicit,
 	}
 	f := enforcementFinding(t, Run(p, root))
@@ -313,6 +317,8 @@ func TestRunFailsWhenEnginesDisagreeOnStateDir(t *testing.T) {
 		CodexHome:       codexHome,
 		CursorHome:      cursorHome,
 		PiAgentDir:      filepath.Join(root, "pi"),
+		AgyHooks:        filepath.Join(root, "agy-hooks.json"),
+		GrokHooks:       filepath.Join(root, "grok-hooks.json"),
 	}
 	f := enforcementFinding(t, Run(p, root))
 	if f.Status != Fail {
@@ -339,6 +345,8 @@ func TestRunFallsBackToDefaultStateDirWhenNoneRecovered(t *testing.T) {
 		CodexHome:       filepath.Join(root, "codex"),
 		CursorHome:      filepath.Join(root, "cursor"),
 		PiAgentDir:      filepath.Join(root, "pi"),
+		AgyHooks:        filepath.Join(root, "agy-hooks.json"),
+		GrokHooks:       filepath.Join(root, "grok-hooks.json"),
 	}
 	f := enforcementFinding(t, Run(p, root))
 	if f.Status != Pass {

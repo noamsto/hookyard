@@ -17,6 +17,8 @@ func sampleIdentity() Identity {
 		StateDir:    "/home/u/.local/state/hookyard",
 		CodexConfig: "/home/u/.codex/config.toml",
 		CursorHooks: "/home/u/.cursor/hooks.json",
+		AgyHooks:    "/home/u/.gemini/config/hooks.json",
+		GrokHooks:   "/home/u/.grok/hooks/hookyard.json",
 		PiSettings:  []string{"/home/u/.pi/settings.json"},
 		Hookyard:    "/nix/store/abc/bin/hookyard",
 	}
@@ -130,6 +132,8 @@ func TestDiffPerField(t *testing.T) {
 		{"stateDir", func(id *Identity) { id.StateDir = "/other/state" }, "state dir"},
 		{"codexConfig", func(id *Identity) { id.CodexConfig = "/other/codex.toml" }, "codex config"},
 		{"cursorHooks", func(id *Identity) { id.CursorHooks = "/other/hooks.json" }, "cursor hooks"},
+		{"agyHooks", func(id *Identity) { id.AgyHooks = "/other/agy-hooks.json" }, "agy hooks"},
+		{"grokHooks", func(id *Identity) { id.GrokHooks = "/other/grok-hooks.json" }, "grok hooks"},
 		{"piSettings", func(id *Identity) { id.PiSettings = []string{"/other/pi.json"} }, "pi settings"},
 		{"hookyard", func(id *Identity) { id.Hookyard = "/other/hookyard" }, "hookyard binary"},
 	}
@@ -172,7 +176,7 @@ func TestReceiptFieldsMarshalInline(t *testing.T) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"schema", "complete", "manifests", "routerPath", "stateDir", "codexConfig", "cursorHooks", "piSettings", "hookyard"} {
+	for _, key := range []string{"schema", "complete", "manifests", "routerPath", "stateDir", "codexConfig", "cursorHooks", "agyHooks", "grokHooks", "piSettings", "hookyard"} {
 		if _, ok := m[key]; !ok {
 			t.Fatalf("marshaled receipt missing top-level key %q: %s", key, raw)
 		}

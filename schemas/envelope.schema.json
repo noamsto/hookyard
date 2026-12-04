@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["engine", "canonical_event", "native_event", "session_id", "cwd", "protocol", "tool_name", "native"],
   "properties": {
-    "engine": { "enum": ["claude-code", "codex", "cursor", "pi"] },
+    "engine": { "enum": ["claude-code", "codex", "cursor", "pi", "agy"] },
     "canonical_event": { "type": "string" },
     "native_event": { "type": "string" },
     "session_id": { "type": "string" },

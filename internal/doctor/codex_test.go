@@ -40,7 +40,12 @@ func TestCodexWorkspaceTrustFollowsConfigWhenInstalled(t *testing.T) {
 			writeFile(t, filepath.Join(codexHome, "config.toml"), []byte(
 				"[projects.\""+dir+"\"]\ntrust_level = \""+tc.trust+"\"\n"))
 
-			f := findByCheck(t, codexFindings(Paths{CodexHome: codexHome}, dir), "workspace trust")
+			hooks := t.TempDir()
+			f := findByCheck(t, codexFindings(Paths{
+				CodexHome: codexHome,
+				AgyHooks:  filepath.Join(hooks, "agy-hooks.json"),
+				GrokHooks: filepath.Join(hooks, "grok-hooks.json"),
+			}, dir), "workspace trust")
 			if f.Status != tc.want {
 				t.Fatalf("status = %v, want %v; detail=%q", f.Status, tc.want, f.Detail)
 			}

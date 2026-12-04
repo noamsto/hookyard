@@ -105,6 +105,8 @@ func (p *piSettingsPaths) Set(v string) error {
 type targets struct {
 	codex  string
 	cursor string
+	agy    string
+	grok   string
 	pi     []string
 }
 
@@ -126,6 +128,8 @@ func defaultTargets() (targets, error) {
 	return targets{
 		codex:  filepath.Join(codexHome, "config.toml"),
 		cursor: filepath.Join(home, ".cursor", "hooks.json"),
+		agy:    filepath.Join(home, ".gemini", "config", "hooks.json"),
+		grok:   filepath.Join(home, ".grok", "hooks", "hookyard.json"),
 		pi:     []string{filepath.Join(piAgentDir, "settings.json")},
 	}, nil
 }
@@ -146,6 +150,8 @@ func install(args []string) error {
 	stateDir := fs.String("state-dir", defaultStateDir, "directory the router reads its table from and writes records to")
 	codex := fs.String("codex-config", defaults.codex, "Codex config.toml to write")
 	cursor := fs.String("cursor-hooks", defaults.cursor, "Cursor hooks.json to write")
+	agy := fs.String("agy-hooks", defaults.agy, "agy hooks.json to write")
+	grok := fs.String("grok-hooks", defaults.grok, "Grok-native hooks file to write")
 	var pi piSettingsPaths
 	fs.Var(&pi, "pi-settings", "path to a Pi settings.json to write (repeatable); the bridge lands in bin/ beside each")
 	dryRun := fs.Bool("dry-run", false, "print what would be written and exit")
@@ -169,12 +175,14 @@ func install(args []string) error {
 	if len(paths) == 0 && !*allowEmpty {
 		return fmt.Errorf("no --manifest given")
 	}
-	return runInstall(os.Stdout, paths, *routerPath, *stateDir, *codex, *cursor, pi, *dryRun)
+	return runInstall(os.Stdout, paths, *routerPath, *stateDir, *codex, *cursor, *agy, *grok, pi, *dryRun)
 }
 
 // runInstall is install's pipeline, split out so tests can drive it with
-// explicit paths instead of os.Args.
-func runInstall(out io.Writer, paths manifestPaths, routerPath, stateDir, codex, cursor string, pi []string, dryRun bool) error {
+// explicit paths instead of os.Args. agy and grok are the destination files
+// the caller already resolved: an empty string is written as given, and this
+// function does not fill one from defaultTargets or the home directory.
+func runInstall(out io.Writer, paths manifestPaths, routerPath, stateDir, codex, cursor, agy, grok string, pi []string, dryRun bool) error {
 	router := routerPath
 	if router == "" {
 		router = filepath.Join(stateDir, "bin", "hookyard")
@@ -210,6 +218,8 @@ func runInstall(out io.Writer, paths manifestPaths, routerPath, stateDir, codex,
 		StateDir:    stateDir,
 		CodexConfig: codex,
 		CursorHooks: cursor,
+		AgyHooks:    agy,
+		GrokHooks:   grok,
 		PiSettings:  pi,
 		Hookyard:    hookyardBin,
 	}
@@ -259,6 +269,8 @@ func runInstall(out io.Writer, paths manifestPaths, routerPath, stateDir, codex,
 	destinations := []render.Destination{
 		{Flag: "--codex-config", Path: codex},
 		{Flag: "--cursor-hooks", Path: cursor},
+		{Flag: "--agy-hooks", Path: agy},
+		{Flag: "--grok-hooks", Path: grok},
 	}
 	for _, p := range pi {
 		// The bridge's location follows --pi-settings, so that is still the
@@ -294,6 +306,18 @@ func runInstall(out io.Writer, paths manifestPaths, routerPath, stateDir, codex,
 	// write. They are ordered least to most consequential: Codex last, because
 	// its file also holds the trust stores.
 	if err := render.WriteCursor(cursor, plan[vocab.Cursor]); err != nil {
+		return err
+	}
+	// WriteGrok creates the file only when it has bytes to land. The hooks
+	// directory is install's: Grok reads ~/.grok/hooks/*.json, so the parent
+	// has to exist even when this plan strips nothing and writes no file.
+	if err := os.MkdirAll(filepath.Dir(grok), 0o700); err != nil {
+		return fmt.Errorf("--grok-hooks: %w", err)
+	}
+	if err := render.WriteGrok(grok, plan[vocab.Cursor]); err != nil {
+		return err
+	}
+	if err := render.WriteAgy(agy, plan[vocab.Agy]); err != nil {
 		return err
 	}
 	// More consequential than the config-only writer above it: this one also

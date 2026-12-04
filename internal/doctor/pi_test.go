@@ -64,7 +64,7 @@ func TestPiFindingsRegistersOffSettingsAndRouterOffBridge(t *testing.T) {
 	piDir := filepath.Join(root, "pi")
 	piConfig(t, piDir, routedCommand(router, vocab.Pi, filepath.Join(root, "state")))
 
-	p := Paths{PiAgentDir: piDir}
+	p := Paths{PiAgentDir: piDir, AgyHooks: filepath.Join(piDir, "agy-hooks.json"), GrokHooks: filepath.Join(piDir, "grok-hooks.json")}
 	findings := piFindings(p, "")
 
 	reg := findByCheck(t, findings, "hookyard registered")
@@ -82,7 +82,7 @@ func TestPiFindingsRegistersOffSettingsAndRouterOffBridge(t *testing.T) {
 }
 
 func TestPiFindingsNoRegistrationWhenSettingsMissing(t *testing.T) {
-	p := Paths{PiAgentDir: filepath.Join(t.TempDir(), "pi")}
+	p := Paths{PiAgentDir: filepath.Join(t.TempDir(), "pi"), AgyHooks: filepath.Join(t.TempDir(), "agy-hooks.json"), GrokHooks: filepath.Join(t.TempDir(), "grok-hooks.json")}
 	findings := piFindings(p, "")
 
 	reg := findByCheck(t, findings, "hookyard registered")
@@ -95,7 +95,7 @@ func TestPiFindingsNoRegistrationWhenSettingsMissing(t *testing.T) {
 // is a global extension, and Pi's project trust gate does not cover global
 // extensions at all, so the check always passes and says why.
 func TestPiTrustFindingReportsGlobalExtensionsAsUngated(t *testing.T) {
-	p := Paths{PiAgentDir: filepath.Join(t.TempDir(), "pi")}
+	p := Paths{PiAgentDir: filepath.Join(t.TempDir(), "pi"), AgyHooks: filepath.Join(t.TempDir(), "agy-hooks.json"), GrokHooks: filepath.Join(t.TempDir(), "grok-hooks.json")}
 	trust := findByCheck(t, piFindings(p, ""), "workspace trust")
 	if trust.Status != Pass {
 		t.Fatalf("trust status = %v, want Pass; detail=%q", trust.Status, trust.Detail)
@@ -254,6 +254,8 @@ func TestRunRecoversPiOnlyStateDir(t *testing.T) {
 		CodexHome:       filepath.Join(root, "codex"),
 		CursorHome:      filepath.Join(root, "cursor"),
 		PiAgentDir:      piDir,
+		AgyHooks:        filepath.Join(root, "agy-hooks.json"),
+		GrokHooks:       filepath.Join(root, "grok-hooks.json"),
 	}
 	f := enforcementFinding(t, Run(p, root))
 	if f.Status != Pass {
@@ -806,7 +808,7 @@ func TestPiBridgeExecFailsOnAWhitespaceSplitInvocation(t *testing.T) {
 	piDir := filepath.Join(root, "pi")
 	piConfig(t, piDir, routedCommand(router, vocab.Pi, filepath.Join(root, "state")))
 
-	findings := piFindings(Paths{PiAgentDir: piDir}, "")
+	findings := piFindings(Paths{PiAgentDir: piDir, AgyHooks: filepath.Join(piDir, "agy-hooks.json"), GrokHooks: filepath.Join(piDir, "grok-hooks.json")}, "")
 
 	f := findByCheck(t, findings, "bridge invocation is executable")
 	if f.Status != Fail {
@@ -914,7 +916,7 @@ func TestPiFindingsCoverEveryManagedDir(t *testing.T) {
 	witness := filepath.Join(root, "generation.json")
 	piMultiDirWitness(t, witness, settings1, settings2)
 
-	p := Paths{PiAgentDir: dir1, GenerationWitness: witness}
+	p := Paths{PiAgentDir: dir1, GenerationWitness: witness, AgyHooks: filepath.Join(dir1, "agy-hooks.json"), GrokHooks: filepath.Join(dir1, "grok-hooks.json")}
 	findings := piFindings(p, "")
 
 	regs := findAllByCheck(t, findings, "hookyard registered")
@@ -983,7 +985,7 @@ func TestPiDoubleFireIsPerDirNotShared(t *testing.T) {
 	witness := filepath.Join(root, "generation.json")
 	piMultiDirWitness(t, witness, settings1, settings2)
 
-	p := Paths{PiAgentDir: dir1, GenerationWitness: witness}
+	p := Paths{PiAgentDir: dir1, GenerationWitness: witness, AgyHooks: filepath.Join(dir1, "agy-hooks.json"), GrokHooks: filepath.Join(dir1, "grok-hooks.json")}
 	findings := piFindings(p, stateDir)
 
 	fires := findAllByCheck(t, findings, "double-registered handlers")
@@ -1036,7 +1038,7 @@ func TestPiUnmanagedDir(t *testing.T) {
 // false "unmanaged dir" problem.
 func TestPiUnmanagedDirFallsBackWithoutAWitness(t *testing.T) {
 	piAgentDir := filepath.Join(t.TempDir(), "pi")
-	p := Paths{PiAgentDir: piAgentDir}
+	p := Paths{PiAgentDir: piAgentDir, AgyHooks: filepath.Join(piAgentDir, "agy-hooks.json"), GrokHooks: filepath.Join(piAgentDir, "grok-hooks.json")}
 
 	managed := managedPiSettingsPaths(p)
 	want := []string{filepath.Join(piAgentDir, "settings.json")}

@@ -1,0 +1,25 @@
+{
+  "artifactDirectoryPath": "<PROBE>",
+  "conversationId": "0b1496c6-e7c9-4a35-9300-01b90ff75fa7",
+  "cwd": "/tmp/tmp.EZGXR8Nipu/work",
+  "error": "",
+  "hookEventName": "PostToolUse",
+  "lastUserInput": "Reply pong. Run echo pong with run_command.",
+  "modelName": "gemini-4-hydrogen-high",
+  "result": "Created At: 2026-12-03T23:01:54+02:00\nCompleted At: 2026-12-03T23:01:54+02:00\nCommand failed to run: connecting to sandbox server: read unix @->@: recvmsg: connection reset by peer.\n\nNo output from the command.",
+  "rootConversationId": "0b1496c6-e7c9-4a35-9300-01b90ff75fa7",
+  "stepIdx": 5,
+  "toolCall": {
+    "args": {
+      "CommandLine": "echo pong",
+      "WaitMsBeforeAsync": 5000,
+      "toolSummary": "Echo pong"
+    },
+    "id": "call_11746692369271709252",
+    "name": "run_command"
+  },
+  "transcriptPath": "<PROBE>",
+  "workspacePaths": [
+    "/tmp/tmp.EZGXR8Nipu/work"
+  ]
+}
