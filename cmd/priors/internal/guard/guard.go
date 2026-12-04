@@ -471,8 +471,8 @@ func (g *Guard) tool(cwd, name string, input json.RawMessage) string {
 	}
 	in := &toolInput{}
 	in.walk(v, 0, true)
-	paths := in.judged()
-	if len(paths) == 0 && len(in.patches) == 0 && !in.truncated {
+	named, prose := in.judged()
+	if len(named) == 0 && len(prose) == 0 && len(in.patches) == 0 && !in.truncated {
 		return ""
 	}
 	switch {
@@ -486,13 +486,18 @@ func (g *Guard) tool(cwd, name string, input json.RawMessage) string {
 	c := g.newCheck(cwd, nil, false)
 	for _, pf := range in.patches {
 		for _, p := range pf.paths {
-			if r := c.toolPath(name, p); r != "" {
+			if r := c.toolPath(name, p, true); r != "" {
 				return r
 			}
 		}
 	}
-	for _, p := range paths {
-		if r := c.toolPath(name, p); r != "" {
+	for _, p := range named {
+		if r := c.toolPath(name, p, true); r != "" {
+			return r
+		}
+	}
+	for _, p := range prose {
+		if r := c.toolPath(name, p, false); r != "" {
 			return r
 		}
 	}
@@ -500,17 +505,18 @@ func (g *Guard) tool(cwd, name string, input json.RawMessage) string {
 }
 
 // toolPath judges one path a file tool names, or a hard link to a guarded
-// file.
-func (c *check) toolPath(name, p string) string {
+// file. ancestors reports whether naming a dir that holds a guarded root
+// counts: a path key's value is a write target, but a dir mentioned in prose,
+// such as a bare / or ~, is not one.
+func (c *check) toolPath(name, p string, ancestors bool) string {
 	cands := c.toolCandidates(p)
 	for _, cand := range cands {
 		r := c.relate(cand, toolKinds)
-		switch r.rel {
-		case inside:
+		switch {
+		case r.rel == inside:
 			return deny("%s would write %s, %s", name, cand, describe(r.root, cand))
-		case ancestor:
+		case r.rel == ancestor && ancestors:
 			return deny("%s would write %s, which holds %s", name, cand, r.root.label)
-		case none:
 		}
 	}
 	for _, cand := range cands {
@@ -988,27 +994,26 @@ type toolInput struct {
 }
 
 // judged are the strings judged as paths, as they are and trimmed, with the
-// path tokens each holds: those under a path key, and the short ones of
-// other. A call that names no path is judged by
-// its content too. A string under a path key also yields each of its fields,
+// path tokens each holds: named, from those under a path key, and prose, from
+// the short ones of other. A call that names no path is judged by its content
+// too, as prose. A string under a path key also yields each of its fields,
 // since it may pack a list.
-func (in *toolInput) judged() []string {
-	var out []string
-	add := func(s string, packed bool) {
-		out = append(out, s)
+func (in *toolInput) judged() (named, prose []string) {
+	add := func(out *[]string, s string, packed bool) {
+		*out = append(*out, s)
 		if t := strings.TrimSpace(s); t != s {
-			out = append(out, t)
+			*out = append(*out, t)
 		}
 		if len(s) > maxPath {
 			return
 		}
-		out = append(out, gate.PathTokens(s)...)
+		*out = append(*out, gate.PathTokens(s)...)
 		if packed {
-			out = append(out, gate.PathFields(s)...)
+			*out = append(*out, gate.PathFields(s)...)
 		}
 	}
 	for _, s := range in.paths {
-		add(s, true)
+		add(&named, s, true)
 	}
 	short := in.other
 	if len(in.paths) == 0 {
@@ -1016,10 +1021,10 @@ func (in *toolInput) judged() []string {
 	}
 	for _, s := range short {
 		if len(s) <= maxPath {
-			add(s, false)
+			add(&prose, s, false)
 		}
 	}
-	return out
+	return named, prose
 }
 
 // patchFile is one file a Codex-style patch changes.
