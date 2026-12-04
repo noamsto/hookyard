@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.1](https://github.com/noamsto/hookyard/compare/v1.4.0...v1.4.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **priors:** write guard does not judge a dir named in prose as a write target ([#331](https://github.com/noamsto/hookyard/issues/331)) ([3e77011](https://github.com/noamsto/hookyard/commit/3e7701181af89923d577cd66f4bd06d5b784346a))
+
 ## [1.4.0](https://github.com/noamsto/hookyard/compare/v1.3.0...v1.4.0) (2026-12-04)
 
 
