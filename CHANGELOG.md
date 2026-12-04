@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/noamsto/hookyard/compare/v1.3.0...v1.4.0) (2026-12-04)
+
+
+### Features
+
+* add the agy engine and Grok Build hook rendering ([#329](https://github.com/noamsto/hookyard/issues/329)) ([ee09383](https://github.com/noamsto/hookyard/commit/ee0938382ac1c5d8b214339783966da2ecacd97f))
+
 ## [1.3.0](https://github.com/noamsto/hookyard/compare/v1.2.0...v1.3.0) (2026-12-03)
 
 
