@@ -459,8 +459,8 @@ func TestLoadRejectsAStateDirInAGitWorkTree(t *testing.T) {
 		// error must name, and the state path it must name.
 		setup func(t *testing.T) (stateDir, root, state string)
 		key   string
-		// stray marks a .git entry that is a dir without a HEAD, which the
-		// error must call out as not a git repository.
+		// stray marks a .git entry that resolves (through symlinks) to a dir
+		// without a HEAD, which the error must call out as not a git repository.
 		stray bool
 	}{
 		{"repo root", func(t *testing.T) (string, string, string) {
@@ -524,12 +524,15 @@ func TestLoadRejectsAStateDirInAGitWorkTree(t *testing.T) {
 					t.Errorf("err = %v, want it to contain %q", err, want)
 				}
 			}
-			const stray = "not a git repository (no HEAD)"
+			const (
+				stray   = "not a git repository (no HEAD)"
+				notRepo = "not a git repository"
+			)
 			if tc.stray && !strings.Contains(msg, stray) {
 				t.Errorf("err = %v, want it to contain %q", err, stray)
 			}
-			if !tc.stray && strings.Contains(msg, stray) {
-				t.Errorf("err = %v, want no %q", err, stray)
+			if !tc.stray && strings.Contains(msg, notRepo) {
+				t.Errorf("err = %v, want no %q", err, notRepo)
 			}
 			// The write guard still learns where the state dir is.
 			cfg, err := loadWith(path, trustWith(t, personal, ""), fakeRoot{}, true)

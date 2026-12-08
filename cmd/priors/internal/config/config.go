@@ -306,7 +306,7 @@ func (c Config) checkDirs(trustPath, path string, pathsOnly bool) error {
 // names the .git entry it found, and calls out a dir with no HEAD as a stray
 // entry a user can remove. The refusal itself never depends on that read.
 func RefuseWorkTree(dir string) error {
-	gitPath, err := gitWorkTree(dir)
+	gitPath, err := gitEntry(dir)
 	if err != nil {
 		return fmt.Errorf("%s: %w", dir, err)
 	}
@@ -322,8 +322,9 @@ func RefuseWorkTree(dir string) error {
 
 // strayGitEntry reports whether the .git entry at gitPath is a directory
 // without a HEAD file: a checkout always has one, so such a dir is very likely
-// a stray leftover. Only a plain stat is used, never git, whose env and config
-// an agent can set. A non-dir entry (a linked worktree's gitfile) and any stat
+// a stray leftover. The entry is followed (os.Stat), so a symlink that resolves
+// to a dir counts. Only a plain stat is used, never git, whose env and config an
+// agent can set. A non-dir entry (a linked worktree's gitfile) and any stat
 // error other than absence report false, so the caller still refuses.
 func strayGitEntry(gitPath string) bool {
 	fi, err := os.Stat(gitPath)
@@ -334,12 +335,12 @@ func strayGitEntry(gitPath string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-// gitWorkTree returns the path of the nearest .git entry at or above p (a
-// repo's dir, a linked worktree's gitfile, or a symlink), or "" if none; the
-// work tree root is its parent. It walks rather than running git, whose env and
-// config an agent can set. An Lstat error other than absence is returned so the
-// caller fails closed.
-func gitWorkTree(p string) (string, error) {
+// gitEntry returns the path of the nearest .git entry at or above p (a repo's
+// dir, a linked worktree's gitfile, or a symlink), or "" if none; the work tree
+// root is its parent. It walks rather than running git, whose env and config an
+// agent can set. An Lstat error other than absence is returned so the caller
+// fails closed.
+func gitEntry(p string) (string, error) {
 	for dir := p; ; dir = filepath.Dir(dir) {
 		gitPath := filepath.Join(dir, ".git")
 		_, err := os.Lstat(gitPath)
