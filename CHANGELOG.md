@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.2](https://github.com/noamsto/hookyard/compare/v1.4.1...v1.4.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **priors:** actionable error for a stray .git above the state dir ([#334](https://github.com/noamsto/hookyard/issues/334)) ([e8c282c](https://github.com/noamsto/hookyard/commit/e8c282c1204ce3f3443d8ea42d5adbb5d8f79319))
+
 ## [1.4.1](https://github.com/noamsto/hookyard/compare/v1.4.0...v1.4.1) (2026-12-04)
 
 
