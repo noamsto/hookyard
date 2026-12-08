@@ -302,27 +302,50 @@ func (c Config) checkDirs(trustPath, path string, pathsOnly bool) error {
 
 // RefuseWorkTree errors when dir is inside a git work tree. Load checks the
 // state dir once; a writer re-checks the layer dir it is about to write,
-// since a .git or symlink can appear below the state dir afterwards.
+// since a .git or symlink can appear below the state dir afterwards. The error
+// names the .git entry it found, and calls out a dir with no HEAD as a stray
+// entry a user can remove. The refusal itself never depends on that read.
 func RefuseWorkTree(dir string) error {
-	root, err := gitWorkTree(dir)
+	gitPath, err := gitEntry(dir)
 	if err != nil {
 		return fmt.Errorf("%s: %w", dir, err)
 	}
-	if root != "" {
-		return fmt.Errorf("%s is inside the git work tree at %s: the quarantine and local layers must stay off any checkout", dir, root)
+	if gitPath != "" {
+		found := gitPath
+		if strayGitEntry(gitPath) {
+			found = fmt.Sprintf("%s exists but is not a git repository (no HEAD); remove it if it is stray", gitPath)
+		}
+		return fmt.Errorf("%s is inside the git work tree at %s (%s): the quarantine and local layers must stay off any checkout", dir, filepath.Dir(gitPath), found)
 	}
 	return nil
 }
 
-// gitWorkTree returns the nearest dir at or above p holding a .git entry (a
-// repo's dir, a linked worktree's gitfile, or a symlink), or "" if none. It
-// walks rather than running git, whose env and config an agent can set. An
-// Lstat error other than absence is returned so the caller fails closed.
-func gitWorkTree(p string) (string, error) {
+// strayGitEntry reports whether the .git entry at gitPath is a directory
+// without a HEAD file: a checkout always has one, so such a dir is very likely
+// a stray leftover. The entry is followed (os.Stat), so a symlink that resolves
+// to a dir counts. Only a plain stat is used, never git, whose env and config an
+// agent can set. A non-dir entry (a linked worktree's gitfile) and any stat
+// error other than absence report false, so the caller still refuses.
+func strayGitEntry(gitPath string) bool {
+	fi, err := os.Stat(gitPath)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(gitPath, "HEAD"))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// gitEntry returns the path of the nearest .git entry at or above p (a repo's
+// dir, a linked worktree's gitfile, or a symlink), or "" if none; the work tree
+// root is its parent. It walks rather than running git, whose env and config an
+// agent can set. An Lstat error other than absence is returned so the caller
+// fails closed.
+func gitEntry(p string) (string, error) {
 	for dir := p; ; dir = filepath.Dir(dir) {
-		_, err := os.Lstat(filepath.Join(dir, ".git"))
+		gitPath := filepath.Join(dir, ".git")
+		_, err := os.Lstat(gitPath)
 		if err == nil {
-			return dir, nil
+			return gitPath, nil
 		}
 		// ENOTDIR: a regular file at an ancestor cannot hold a .git.
 		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {

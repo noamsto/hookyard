@@ -447,7 +447,10 @@ func TestLoadRejectsAStateDirInAGitWorkTree(t *testing.T) {
 	repo := func(t *testing.T) string {
 		t.Helper()
 		root := realPath(t, t.TempDir())
-		mkdir(t, filepath.Join(root, ".git"))
+		git := mkdir(t, filepath.Join(root, ".git"))
+		if err := os.WriteFile(filepath.Join(git, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		return root
 	}
 	cases := []struct {
@@ -456,21 +459,24 @@ func TestLoadRejectsAStateDirInAGitWorkTree(t *testing.T) {
 		// error must name, and the state path it must name.
 		setup func(t *testing.T) (stateDir, root, state string)
 		key   string
+		// stray marks a .git entry that resolves (through symlinks) to a dir
+		// without a HEAD, which the error must call out as not a git repository.
+		stray bool
 	}{
 		{"repo root", func(t *testing.T) (string, string, string) {
 			r := repo(t)
 			return r, r, r
-		}, "state_dir"},
+		}, "state_dir", false},
 		{"repo subdir not yet created", func(t *testing.T) (string, string, string) {
 			r := repo(t)
 			s := filepath.Join(r, "a", "b")
 			return s, r, s
-		}, "state_dir"},
+		}, "state_dir", false},
 		{"symlink into a repo", func(t *testing.T) (string, string, string) {
 			r := repo(t)
 			sub := mkdir(t, filepath.Join(r, "sub"))
 			return symlink(t, sub, filepath.Join(t.TempDir(), "link")), r, sub
-		}, "state_dir"},
+		}, "state_dir", false},
 		{"linked worktree gitfile", func(t *testing.T) (string, string, string) {
 			r := realPath(t, t.TempDir())
 			if err := os.WriteFile(filepath.Join(r, ".git"), []byte("gitdir: /x\n"), 0o600); err != nil {
@@ -478,18 +484,24 @@ func TestLoadRejectsAStateDirInAGitWorkTree(t *testing.T) {
 			}
 			s := filepath.Join(r, "state")
 			return s, r, s
-		}, "state_dir"},
+		}, "state_dir", false},
+		{"stray .git dir with no HEAD", func(t *testing.T) (string, string, string) {
+			r := realPath(t, t.TempDir())
+			mkdir(t, filepath.Join(r, ".git"))
+			s := filepath.Join(r, "state")
+			return s, r, s
+		}, "state_dir", true},
 		{"git entry is a symlink", func(t *testing.T) (string, string, string) {
 			r := realPath(t, t.TempDir())
 			symlink(t, t.TempDir(), filepath.Join(r, ".git"))
 			s := filepath.Join(r, "state")
 			return s, r, s
-		}, "state_dir"},
+		}, "state_dir", true},
 		{"default state dir", func(t *testing.T) (string, string, string) {
 			r := repo(t)
 			t.Setenv("XDG_STATE_HOME", r)
 			return "", r, filepath.Join(r, "priors")
-		}, "the default state dir"},
+		}, "the default state dir", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -506,10 +518,21 @@ func TestLoadRejectsAStateDirInAGitWorkTree(t *testing.T) {
 			if err == nil {
 				t.Fatal("Load accepted a state dir inside a git work tree")
 			}
-			for _, want := range []string{tc.key, state, "inside the git work tree at " + root} {
-				if !strings.Contains(err.Error(), want) {
+			msg := err.Error()
+			for _, want := range []string{tc.key, state, "inside the git work tree at " + root, filepath.Join(root, ".git")} {
+				if !strings.Contains(msg, want) {
 					t.Errorf("err = %v, want it to contain %q", err, want)
 				}
+			}
+			const (
+				stray   = "not a git repository (no HEAD)"
+				notRepo = "not a git repository"
+			)
+			if tc.stray && !strings.Contains(msg, stray) {
+				t.Errorf("err = %v, want it to contain %q", err, stray)
+			}
+			if !tc.stray && strings.Contains(msg, notRepo) {
+				t.Errorf("err = %v, want no %q", err, notRepo)
 			}
 			// The write guard still learns where the state dir is.
 			cfg, err := loadWith(path, trustWith(t, personal, ""), fakeRoot{}, true)
