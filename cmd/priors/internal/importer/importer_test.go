@@ -1486,13 +1486,48 @@ func TestTopLevelTypeAndOriginSessionIdAreImported(t *testing.T) {
 	}
 }
 
+// TestTopLevelModifiedIsImported pins the modified hoist: a Claude memory file
+// with only a top-level modified, quoted or unquoted, and no metadata block,
+// imports with that key normalised to the store's RFC 3339 string.
+func TestTopLevelModifiedIsImported(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+	}{
+		{"unquoted", "modified: 2026-09-16T13:42:44.668Z"},
+		{"quoted", `modified: "2026-09-16T13:42:44.668Z"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := setup(t, "personal")
+			mem := fx.memDir(repo(t, personalRemote))
+			text := "---\nname: top-modified\ndescription: top-level modified survives\ntype: feedback\n" +
+				tc.value + "\n---\n\nTop-level modified.\n"
+			writeFile(t, filepath.Join(mem, "top-modified.md"), text)
+			lines := fx.run(t, false)
+			wantLines(t, lines, []string{"published personal "})
+
+			b, err := os.ReadFile(filepath.Join(fx.cfg.PersonalStore, "demo", "top-modified.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := fact.Parse(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.Metadata.Modified != "2026-09-16T13:42:44.668Z" {
+				t.Errorf("modified = %q, want 2026-09-16T13:42:44.668Z", f.Metadata.Modified)
+			}
+		})
+	}
+}
+
 // TestNestedMetadataWinsOverTopLevelKeys pins the fallback's precedence: a
 // nested metadata value is not overwritten by a conflicting top-level one.
 func TestNestedMetadataWinsOverTopLevelKeys(t *testing.T) {
 	fx := setup(t, "personal")
 	mem := fx.memDir(repo(t, personalRemote))
 	text := "---\nname: both-layouts\ndescription: nested metadata wins\ntype: feedback\n" +
-		"originSessionId: top-session\nmetadata:\n  node_type: memory\n  type: project\n  originSessionId: nested-session\n---\n\nNested.\n"
+		"originSessionId: top-session\nmodified: 2020-01-01T00:00:00Z\nmetadata:\n  node_type: memory\n  type: project\n  originSessionId: nested-session\n  modified: 2026-09-24T10:27:52.269Z\n---\n\nNested.\n"
 	writeFile(t, filepath.Join(mem, "both-layouts.md"), text)
 	wantLines(t, fx.run(t, false), []string{"published personal "})
 
@@ -1510,6 +1545,9 @@ func TestNestedMetadataWinsOverTopLevelKeys(t *testing.T) {
 	}
 	if m.OriginSessionID != "nested-session" {
 		t.Errorf("originSessionId = %q, want nested-session", m.OriginSessionID)
+	}
+	if m.Modified != "2026-09-24T10:27:52.269Z" {
+		t.Errorf("modified = %q, want 2026-09-24T10:27:52.269Z", m.Modified)
 	}
 	if p := m.Provenance; p == nil || p.Session != "nested-session" {
 		t.Errorf("provenance = %+v", p)

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/noamsto/hookyard/cmd/priors/internal/config"
 	"github.com/noamsto/hookyard/cmd/priors/internal/fact"
@@ -111,10 +112,10 @@ func claudeProject(memDir string) (items []Item, notes []Report) {
 	return items, notes
 }
 
-// nativeFact parses one Claude topic file, taking a top-level type or
-// originSessionId when the metadata block does not carry that key: older Claude
-// Code memory files wrote these keys at the top level, and fact.Parse reads
-// them only from metadata.
+// nativeFact parses one Claude topic file, taking a top-level type, modified
+// or originSessionId when the metadata block does not carry that key: older
+// Claude Code memory files wrote these keys at the top level, and fact.Parse
+// reads them only from metadata.
 func nativeFact(raw []byte) (fact.Fact, error) {
 	f, err := fact.Parse(raw)
 	if err != nil {
@@ -126,6 +127,9 @@ func nativeFact(raw []byte) (fact.Fact, error) {
 	if f.Metadata.OriginSessionID == "" {
 		f.Metadata.OriginSessionID = extraString(f.Extra, "originSessionId")
 	}
+	if f.Metadata.Modified == "" {
+		f.Metadata.Modified = extraTime(f.Extra, "modified")
+	}
 	return f, nil
 }
 
@@ -135,6 +139,21 @@ func nativeFact(raw []byte) (fact.Fact, error) {
 func extraString(m map[string]any, key string) string {
 	s, _ := m[key].(string)
 	return s
+}
+
+// extraTime returns key's value in m as the store's RFC 3339 string: an
+// unquoted YAML timestamp decodes as time.Time, a quoted one as a string.
+// Any other shape, or a string that is not RFC 3339, gives "".
+func extraTime(m map[string]any, key string) string {
+	switch v := m[key].(type) {
+	case time.Time:
+		return v.UTC().Format(time.RFC3339Nano)
+	case string:
+		if _, err := time.Parse(time.RFC3339Nano, v); err == nil {
+			return v
+		}
+	}
+	return ""
 }
 
 // ReadRegular reads path only if it is a regular file: O_NOFOLLOW refuses a
