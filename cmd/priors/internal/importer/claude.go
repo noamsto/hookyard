@@ -143,7 +143,9 @@ func extraString(m map[string]any, key string) string {
 
 // extraTime returns key's value in m as the store's RFC 3339 string: an
 // unquoted YAML timestamp decodes as time.Time, a quoted one as a string.
-// Any other shape, or a string that is not RFC 3339, gives "".
+// A quoted string is accepted when it is RFC 3339 (returned as is) or a
+// date-only YYYY-MM-DD (returned as midnight UTC, the same as the unquoted
+// form decodes); any other shape gives "".
 func extraTime(m map[string]any, key string) string {
 	switch v := m[key].(type) {
 	case time.Time:
@@ -151,6 +153,9 @@ func extraTime(m map[string]any, key string) string {
 	case string:
 		if _, err := time.Parse(time.RFC3339Nano, v); err == nil {
 			return v
+		}
+		if t, err := time.Parse(time.DateOnly, v); err == nil {
+			return t.UTC().Format(time.RFC3339Nano)
 		}
 	}
 	return ""
