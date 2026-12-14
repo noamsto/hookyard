@@ -5,3 +5,4 @@ result-*
 .pre-commit-config.yaml
 /bin/
 /hookyard
+/REVIEW_NOTES.md
