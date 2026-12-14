@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.3](https://github.com/noamsto/hookyard/compare/v1.4.2...v1.4.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **priors:** import a quoted date-only top-level modified ([#341](https://github.com/noamsto/hookyard/issues/341)) ([20261d2](https://github.com/noamsto/hookyard/commit/20261d2da91af954c70f89859f11b93cbdec87ef))
+* **priors:** keep a top-level modified on import ([#336](https://github.com/noamsto/hookyard/issues/336)) ([ab48753](https://github.com/noamsto/hookyard/commit/ab4875387564dee56b593f19228e983d9fbcbe75))
+
 ## [1.4.2](https://github.com/noamsto/hookyard/compare/v1.4.1...v1.4.2) (2026-12-08)
 
 
