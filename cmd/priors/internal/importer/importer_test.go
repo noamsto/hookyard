@@ -1521,6 +1521,41 @@ func TestTopLevelModifiedIsImported(t *testing.T) {
 	}
 }
 
+// TestTopLevelDateOnlyModifiedIsImported pins the date-only hoist: a top-level
+// modified that is a bare YYYY-MM-DD, quoted or unquoted, imports as midnight
+// UTC, the same as the unquoted form decodes.
+func TestTopLevelDateOnlyModifiedIsImported(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+	}{
+		{"unquoted", "modified: 2026-09-16"},
+		{"quoted", `modified: "2026-09-16"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := setup(t, "personal")
+			mem := fx.memDir(repo(t, personalRemote))
+			text := "---\nname: top-date-only\ndescription: top-level date-only modified survives\ntype: feedback\n" +
+				tc.value + "\n---\n\nTop-level date-only modified.\n"
+			writeFile(t, filepath.Join(mem, "top-date-only.md"), text)
+			lines := fx.run(t, false)
+			wantLines(t, lines, []string{"published personal "})
+
+			b, err := os.ReadFile(filepath.Join(fx.cfg.PersonalStore, "demo", "top-date-only.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := fact.Parse(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.Metadata.Modified != "2026-09-16T00:00:00Z" {
+				t.Errorf("modified = %q, want 2026-09-16T00:00:00Z", f.Metadata.Modified)
+			}
+		})
+	}
+}
+
 // TestNestedMetadataWinsOverTopLevelKeys pins the fallback's precedence: a
 // nested metadata value is not overwritten by a conflicting top-level one.
 func TestNestedMetadataWinsOverTopLevelKeys(t *testing.T) {
