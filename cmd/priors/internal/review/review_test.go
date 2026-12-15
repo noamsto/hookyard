@@ -583,6 +583,26 @@ func TestSyncReportsLocalFactsTheIndexSkips(t *testing.T) {
 	}
 }
 
+func TestSyncDoesNotReReportLocalIndexSkipsTheCallerPrinted(t *testing.T) {
+	fx := newFixture(t)
+	f := testFact("merged", &fact.Provenance{Engine: "claude", Session: "s1", Host: "h"}, nil)
+	fx.putLocal(t, f)
+	fx.putCheckout(t, f)
+	bad := filepath.Join(filepath.Dir(fx.local.PathFor(f, "hookyard")), "bad.md")
+	if err := os.WriteFile(bad, []byte("<<<<<<< HEAD\nname: bad\n=======\n>>>>>>> theirs\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, warnings := SyncLocked(context.Background(), fx.cfg, personal, gate.Rules{}, gate.Scanner{}, []string{fx.local.Path})
+
+	want := "review: " + fx.local.Path + ": skipped "
+	if slices.ContainsFunc(warnings, func(w string) bool {
+		return strings.HasPrefix(w, want) && strings.Contains(w, "bad.md")
+	}) {
+		t.Errorf("warnings re-report the local skip the caller printed: %q", warnings)
+	}
+}
+
 func TestSyncKeepsMarkerWhenALocalDirectoryIsUnreadable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads any directory")
