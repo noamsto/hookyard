@@ -1881,6 +1881,12 @@ func TestIndexWriteFailsOnBrokenFact(t *testing.T) {
 	res := sb.run("", "index", "--write")
 	wantExit(t, res, 1)
 	wantContains(t, "index --write stderr", res.stderr, "skipped demo/broken.md: ")
+	// The producer-side review-sync dedupe wiring (cmd_index.go writeGroup
+	// passes the roots it printed to review.SyncLocked) must keep the
+	// skipped line from being re-reported: exactly once in stderr.
+	if n := strings.Count(res.stderr, "skipped demo/broken.md: "); n != 1 {
+		t.Errorf("index --write stderr reports %q %d times, want exactly 1 (review-sync dedupe wiring regressed?)\nstderr:\n%s", "skipped demo/broken.md: ", n, res.stderr)
+	}
 	index, err := os.ReadFile(filepath.Join(sb.personal, "MEMORY.md"))
 	if err != nil {
 		t.Fatal(err)
