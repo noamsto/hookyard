@@ -135,7 +135,7 @@ func cmdAdd(args []string, s streams) int {
 			s.errln("warning: review: the store account owns the checkout and its service has no review op yet, so the flagged fact is not proposed")
 		}
 	} else if res.Outcome != "quarantined" {
-		lines, warnings := review.Sync(ctx, cfg, res.Store, rules, scanner)
+		lines, warnings := review.Sync(ctx, cfg, res.Store, rules, scanner, []string{res.Path})
 		for _, l := range lines {
 			s.outln(l)
 		}

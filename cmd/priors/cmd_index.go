@@ -406,6 +406,7 @@ func writeGroup(ctx context.Context, cfg config.Config, rules gate.Rules, scanne
 			skipped = skipped || strings.HasPrefix(r, "skipped ")
 		}
 	}
+	var printed []string
 	for _, root := range g.roots {
 		if root.Kind == store.KindCheckout && cfg.Boundary != nil {
 			// The store account owns the checkout: its service regenerates
@@ -425,6 +426,7 @@ func writeGroup(ctx context.Context, cfg config.Config, rules gate.Rules, scanne
 		}
 		changed, reports, err := root.WriteIndex(rules)
 		report(root, reports)
+		printed = append(printed, root.Path)
 		if err != nil {
 			return skipped, fmt.Errorf("%s: %w", root.Path, err)
 		}
@@ -439,7 +441,7 @@ func writeGroup(ctx context.Context, cfg config.Config, rules gate.Rules, scanne
 		}
 	}
 	if g.lock != "quarantine" && cfg.Boundary == nil {
-		lines, warnings := review.SyncLocked(ctx, cfg, route.StoreID(g.lock), rules, scanner)
+		lines, warnings := review.SyncLocked(ctx, cfg, route.StoreID(g.lock), rules, scanner, printed)
 		for _, l := range lines {
 			s.outln(l)
 		}

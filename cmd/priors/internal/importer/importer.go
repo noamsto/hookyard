@@ -151,7 +151,7 @@ func Run(ctx context.Context, items []Item, o Options) (Result, error) {
 	}
 	published := writeAll(ctx, o, checkout, pl, &out)
 	out.Warning = joinWarnings(out.Warning, commitImport(ctx, o, checkout, published))
-	lines, warnings := review.SyncLocked(ctx, o.Config, route.StorePersonal, o.Deps.Rules, o.Deps.Scanner)
+	lines, warnings := review.SyncLocked(ctx, o.Config, route.StorePersonal, o.Deps.Rules, o.Deps.Scanner, nil)
 	out.Review = lines
 	out.Warning = joinWarnings(out.Warning, strings.Join(warnings, "; "))
 	return out, nil

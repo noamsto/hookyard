@@ -116,7 +116,7 @@ func fakePropose(t *testing.T, outcome commit.ReviewOutcome, detail string) *[]c
 }
 
 func syncFx(fx fixture) (lines, warnings []string) {
-	return SyncLocked(context.Background(), fx.cfg, personal, gate.Rules{}, gate.Scanner{})
+	return SyncLocked(context.Background(), fx.cfg, personal, gate.Rules{}, gate.Scanner{}, nil)
 }
 
 func TestBranch(t *testing.T) {
@@ -508,8 +508,13 @@ func TestSyncKeepsMarkerOfUnreadableLocalCopy(t *testing.T) {
 	if len(lines) != 0 || len(*got) != 0 {
 		t.Errorf("lines = %q, propose calls = %d", lines, len(*got))
 	}
-	if want := []string{"review tip: local copy unreadable"}; !reflect.DeepEqual(warnings, want) {
-		t.Errorf("warnings = %q, want %q", warnings, want)
+	rel, err := filepath.Rel(fx.local.Path, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "review tip: local copy unreadable: " + filepath.ToSlash(rel) + ": "
+	if len(warnings) != 1 || !strings.HasPrefix(warnings[0], want) {
+		t.Errorf("warnings = %q, want exactly one starting %q", warnings, want)
 	}
 	if p := fx.pending(t); !reflect.DeepEqual(p, []string{"tip"}) {
 		t.Errorf("markers = %v", p)
@@ -535,6 +540,32 @@ func TestSyncReportsCheckoutFactsTheIndexSkips(t *testing.T) {
 	}
 }
 
+func TestSyncDoesNotReReportIndexSkipsTheCallerPrinted(t *testing.T) {
+	fx := newFixture(t)
+	good := testFact("good", &fact.Provenance{Engine: "claude", Session: "s", Host: "h"}, nil)
+	fx.putCheckout(t, good)
+	bad := filepath.Join(fx.checkout.Path, "_global", "bad.md")
+	if err := os.WriteFile(bad, []byte("<<<<<<< HEAD\nname: bad\n=======\nname: worse\n>>>>>>> theirs\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reportsSkipped := func(warnings []string) bool {
+		want := "review: " + fx.checkout.Path + ": skipped "
+		return slices.ContainsFunc(warnings, func(w string) bool {
+			return strings.HasPrefix(w, want) && strings.Contains(w, "bad.md")
+		})
+	}
+
+	if _, warnings := SyncLocked(context.Background(), fx.cfg, personal, gate.Rules{}, gate.Scanner{}, []string{fx.checkout.Path}); reportsSkipped(warnings) {
+		t.Errorf("warnings re-report the skipped fact the caller printed: %q", warnings)
+	}
+	if _, warnings := SyncLocked(context.Background(), fx.cfg, personal, gate.Rules{}, gate.Scanner{}, []string{filepath.Join(fx.checkout.Path, "_global", "good.md")}); reportsSkipped(warnings) {
+		t.Errorf("warnings re-report the skipped fact the caller printed: %q", warnings)
+	}
+	if _, warnings := SyncLocked(context.Background(), fx.cfg, personal, gate.Rules{}, gate.Scanner{}, nil); !reportsSkipped(warnings) {
+		t.Errorf("warnings lack the skipped fact: %q", warnings)
+	}
+}
+
 func TestSyncReportsLocalFactsTheIndexSkips(t *testing.T) {
 	fx := newFixture(t)
 	f := testFact("merged", &fact.Provenance{Engine: "claude", Session: "s1", Host: "h"}, nil)
@@ -552,6 +583,26 @@ func TestSyncReportsLocalFactsTheIndexSkips(t *testing.T) {
 		return strings.HasPrefix(w, want) && strings.Contains(w, "bad.md")
 	}) {
 		t.Errorf("warnings = %q, want one starting %q naming bad.md", warnings, want)
+	}
+}
+
+func TestSyncDoesNotReReportLocalIndexSkipsTheCallerPrinted(t *testing.T) {
+	fx := newFixture(t)
+	f := testFact("merged", &fact.Provenance{Engine: "claude", Session: "s1", Host: "h"}, nil)
+	fx.putLocal(t, f)
+	fx.putCheckout(t, f)
+	bad := filepath.Join(filepath.Dir(fx.local.PathFor(f, "hookyard")), "bad.md")
+	if err := os.WriteFile(bad, []byte("<<<<<<< HEAD\nname: bad\n=======\n>>>>>>> theirs\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, warnings := SyncLocked(context.Background(), fx.cfg, personal, gate.Rules{}, gate.Scanner{}, []string{fx.local.Path})
+
+	want := "review: " + fx.local.Path + ": skipped "
+	if slices.ContainsFunc(warnings, func(w string) bool {
+		return strings.HasPrefix(w, want) && strings.Contains(w, "bad.md")
+	}) {
+		t.Errorf("warnings re-report the local skip the caller printed: %q", warnings)
 	}
 }
 
@@ -575,8 +626,12 @@ func TestSyncKeepsMarkerWhenALocalDirectoryIsUnreadable(t *testing.T) {
 	if len(lines) != 0 || len(*got) != 0 {
 		t.Errorf("lines = %q, propose calls = %d", lines, len(*got))
 	}
-	if want := []string{"review tip: local copy unreadable"}; !reflect.DeepEqual(warnings, want) {
-		t.Errorf("warnings = %q, want %q", warnings, want)
+	rel, err := filepath.Rel(fx.local.Path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "review tip: local copy unreadable: " + filepath.ToSlash(rel) + ": "; len(warnings) != 1 || !strings.HasPrefix(warnings[0], want) {
+		t.Errorf("warnings = %q, want exactly one starting %q", warnings, want)
 	}
 	if p := fx.pending(t); !reflect.DeepEqual(p, []string{"tip"}) {
 		t.Errorf("markers = %v", p)
