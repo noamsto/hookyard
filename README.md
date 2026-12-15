@@ -1,3 +1,6 @@
+> [!WARNING]
+> **hookyard will be archived on or around December 19, 2026.** I'm no longer maintaining it. Once archived, the repository is read-only: no new issues, pull requests or comments, and CI and new releases stop, including pushes to dispatcher.cachix.org. The code, existing releases and the `github:noamsto/hookyard` flake input stay available.
+
 # hookyard
 
 **Write an agent hook once. Run it in Claude Code, Codex, Cursor and Pi.**
