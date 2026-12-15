@@ -558,6 +558,9 @@ func TestSyncDoesNotReReportIndexSkipsTheCallerPrinted(t *testing.T) {
 	if _, warnings := SyncLocked(context.Background(), fx.cfg, personal, gate.Rules{}, gate.Scanner{}, []string{fx.checkout.Path}); reportsSkipped(warnings) {
 		t.Errorf("warnings re-report the skipped fact the caller printed: %q", warnings)
 	}
+	if _, warnings := SyncLocked(context.Background(), fx.cfg, personal, gate.Rules{}, gate.Scanner{}, []string{filepath.Join(fx.checkout.Path, "_global", "good.md")}); reportsSkipped(warnings) {
+		t.Errorf("warnings re-report the skipped fact the caller printed: %q", warnings)
+	}
 	if _, warnings := SyncLocked(context.Background(), fx.cfg, personal, gate.Rules{}, gate.Scanner{}, nil); !reportsSkipped(warnings) {
 		t.Errorf("warnings lack the skipped fact: %q", warnings)
 	}
