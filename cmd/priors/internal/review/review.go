@@ -153,21 +153,22 @@ func CompareURL(remote, branch string) string {
 	return "https://github.com/" + m[1] + "/" + m[2] + "/compare/" + strings.Join(segs, "/") + "?expand=1"
 }
 
-// Sync takes the store's lock and runs SyncLocked.
-func Sync(ctx context.Context, cfg config.Config, storeID route.StoreID, rules gate.Rules, scanner gate.Scanner) (lines, warnings []string) {
+// Sync takes the store's lock and runs SyncLocked. printed names the paths
+// whose index reports the caller has already printed.
+func Sync(ctx context.Context, cfg config.Config, storeID route.StoreID, rules gate.Rules, scanner gate.Scanner, printed []string) (lines, warnings []string) {
 	unlock, err := store.Lock(cfg, string(storeID))
 	if err != nil {
 		return nil, []string{fmt.Sprintf("review: locking the %s store: %v", storeID, err)}
 	}
 	defer unlock()
-	return SyncLocked(ctx, cfg, storeID, rules, scanner)
+	return SyncLocked(ctx, cfg, storeID, rules, scanner, printed)
 }
 
 // SyncLocked regenerates the checkout's index, prunes the local copies it now
 // lists, then proposes every pending fact. The caller holds the store's lock.
 // A fact that cannot be proposed yet stays pending and warns; the local copy
 // is safe either way.
-func SyncLocked(ctx context.Context, cfg config.Config, storeID route.StoreID, rules gate.Rules, scanner gate.Scanner) (lines, warnings []string) {
+func SyncLocked(ctx context.Context, cfg config.Config, storeID route.StoreID, rules gate.Rules, scanner gate.Scanner, printed []string) (lines, warnings []string) {
 	checkout, err := store.CheckoutRoot(ctx, cfg, storeID)
 	if err != nil {
 		return nil, []string{"review: " + err.Error()}
@@ -178,13 +179,15 @@ func SyncLocked(ctx context.Context, cfg config.Config, storeID route.StoreID, r
 		return nil, []string{"review: " + err.Error()}
 	}
 
-	warnings = healIndex(ctx, cfg, checkout, rules, scanner)
+	warnings = healIndex(ctx, cfg, checkout, rules, scanner, printed)
 	entries, walkErrs := local.Walk()
 	pruned, pruneWarnings := prune(local, checkout, entries, dir)
 	warnings = append(warnings, pruneWarnings...)
 	if len(pruned) > 0 {
 		_, reports, err := local.WriteIndex(rules)
-		warnings = append(warnings, reportWarnings(local, reports)...)
+		if !reported(local, printed) {
+			warnings = append(warnings, reportWarnings(local, reports)...)
+		}
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("review: regenerating the %s local index: %v", storeID, err))
 		}
@@ -207,8 +210,8 @@ func SyncLocked(ctx context.Context, cfg config.Config, storeID route.StoreID, r
 	for _, name := range names {
 		entry, ok := localByName[name]
 		if !ok {
-			if unreadable(walkErrs, name) {
-				warnings = append(warnings, fmt.Sprintf("review %s: local copy unreadable", name))
+			if e, ok := unreadable(walkErrs, name); ok {
+				warnings = append(warnings, fmt.Sprintf("review %s: local copy unreadable: %s: %v", name, e.Rel, e.Err))
 				continue
 			}
 			dropMarker(dir, name, &warnings)
@@ -259,12 +262,15 @@ func SyncLocked(ctx context.Context, cfg config.Config, storeID route.StoreID, r
 // A merged review PR leaves MEMORY.md without its fact, and session start
 // reads only MEMORY.md, so the first host to write after a pull heals it for
 // every host. A missing checkout stays missing, for a later clone.
-func healIndex(ctx context.Context, cfg config.Config, checkout store.Root, rules gate.Rules, scanner gate.Scanner) []string {
+func healIndex(ctx context.Context, cfg config.Config, checkout store.Root, rules gate.Rules, scanner gate.Scanner, printed []string) []string {
 	if _, err := os.Stat(checkout.Path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	changed, reports, err := checkout.WriteIndex(rules)
-	warnings := reportWarnings(checkout, reports)
+	var warnings []string
+	if !reported(checkout, printed) {
+		warnings = reportWarnings(checkout, reports)
+	}
 	if err != nil {
 		return append(warnings, fmt.Sprintf("review: regenerating the %s checkout index: %v", checkout.Store, err))
 	}
@@ -275,6 +281,17 @@ func healIndex(ctx context.Context, cfg config.Config, checkout store.Root, rule
 		warnings = append(warnings, "review: "+w)
 	}
 	return warnings
+}
+
+// reported reports whether the caller already printed root's index reports:
+// it named the root itself or a path inside it.
+func reported(root store.Root, printed []string) bool {
+	for _, p := range printed {
+		if p == root.Path || strings.HasPrefix(p, root.Path+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // reportWarnings turns WriteIndex's reports into warnings, so a fact the
@@ -372,15 +389,15 @@ func byName(entries []store.Entry) map[string]store.Entry {
 
 // unreadable reports whether the local walk failed on a file named name.md,
 // which is most likely the pending fact itself, or on a directory or the root,
-// which may hold it.
-func unreadable(errs []store.WalkErr, name string) bool {
+// which may hold it. It returns the matching walk error, first match wins.
+func unreadable(errs []store.WalkErr, name string) (store.WalkErr, bool) {
 	for _, e := range errs {
 		base := filepath.Base(filepath.FromSlash(e.Rel))
 		if base == name+".md" || filepath.Ext(base) != ".md" {
-			return true
+			return e, true
 		}
 	}
-	return false
+	return store.WalkErr{}, false
 }
 
 // gateIDs keeps the reasons shaped like gate ids. Only priors writes flags,
